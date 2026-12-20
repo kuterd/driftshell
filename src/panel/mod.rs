@@ -3,6 +3,7 @@
 
 mod apps;
 mod bluetooth;
+mod clipboard;
 mod desktop;
 mod history;
 mod network;
@@ -42,10 +43,11 @@ pub enum Panel {
     Volume,
     Tray,
     Bluetooth,
+    Clipboard,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 8] = [
+    pub const ALL: [Panel; 9] = [
         Panel::Apps,
         Panel::System,
         Panel::Power,
@@ -54,6 +56,7 @@ impl Panel {
         Panel::Volume,
         Panel::Tray,
         Panel::Bluetooth,
+        Panel::Clipboard,
     ];
 
     /// The argument to `driftshell launcher` that asks for this panel.
@@ -67,24 +70,28 @@ impl Panel {
             Panel::Volume => "--volume",
             Panel::Tray => "--tray",
             Panel::Bluetooth => "--bluetooth",
+            Panel::Clipboard => "--clipboard",
         }
     }
 
     pub fn opens_on_hover(self) -> bool {
-        !matches!(self, Panel::Power | Panel::Tray)
+        !matches!(self, Panel::Power | Panel::Tray | Panel::Clipboard)
     }
 
     /// Whether clicking the button of an open panel closes it.
     pub fn click_closes(self) -> bool {
         matches!(
             self,
-            Panel::Power | Panel::History | Panel::Network | Panel::Bluetooth
+            Panel::Power | Panel::History | Panel::Network | Panel::Bluetooth | Panel::Clipboard
         )
     }
 
     /// Panels that open on hover and need no typing must leave the keyboard be.
     fn takes_keyboard(self) -> bool {
-        matches!(self, Panel::Apps | Panel::System | Panel::Power)
+        matches!(
+            self,
+            Panel::Apps | Panel::System | Panel::Power | Panel::Clipboard
+        )
     }
 
     fn width(self) -> f32 {
@@ -93,6 +100,7 @@ impl Panel {
             Panel::Power => 260.,
             Panel::Volume => 280.,
             Panel::Apps | Panel::Bluetooth => 320.,
+            Panel::Clipboard => 380.,
             Panel::System | Panel::History | Panel::Network => 340.,
         }
     }
@@ -114,6 +122,7 @@ enum View {
     Volume(volume::Volume),
     Tray,
     Bluetooth(Option<crate::bluetooth::Adapter>),
+    Clipboard(clipboard::Clipboard),
 }
 
 struct PanelWindow {
@@ -208,6 +217,11 @@ impl PanelWindow {
                 poll(cx, now, second * 2, (), read, View::Bluetooth);
                 View::Bluetooth(crate::bluetooth::read())
             }
+            Panel::Clipboard => {
+                cx.observe_global::<crate::clipboard::History>(|_, cx| cx.notify())
+                    .detach();
+                View::Clipboard(Default::default())
+            }
             Panel::Tray => {
                 cx.observe_global::<crate::tray::Menu>(|_, cx| cx.notify())
                     .detach();
@@ -232,6 +246,7 @@ impl PanelWindow {
             View::Volume(volume) => volume.view(cx),
             View::Tray => tray::view(cx),
             View::Bluetooth(adapter) => bluetooth::view(adapter, cx),
+            View::Clipboard(history) => history.view(cx),
         }
     }
 
@@ -240,6 +255,9 @@ impl PanelWindow {
             window.remove_window();
         } else if let View::Apps(apps) = &mut self.view {
             apps.key(event, window);
+            cx.notify();
+        } else if let View::Clipboard(history) = &mut self.view {
+            history.key(event, window, cx);
             cx.notify();
         }
     }
@@ -255,6 +273,7 @@ impl PanelWindow {
         match &mut self.view {
             View::Apps(apps) => apps.move_by(if y > 0. { -1 } else { 1 }),
             View::Volume(volume) => volume.step(if y > 0. { 5 } else { -5 }, cx),
+            View::Clipboard(history) => history.move_by(if y > 0. { -1 } else { 1 }, cx),
             _ => return,
         }
         cx.notify();

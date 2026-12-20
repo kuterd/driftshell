@@ -42,6 +42,23 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Clipboard {
+    /// Whether to remember what is copied.
+    pub enabled: bool,
+    pub limit: usize,
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Clipboard {
+            enabled: true,
+            limit: 50,
+        }
+    }
+}
+
 /// A color for part of the bar: written out, or named after one of the theme's.
 #[derive(Clone, Copy, Debug)]
 pub enum Tint {
@@ -113,6 +130,7 @@ pub struct Items {
     pub apps: Item,
     pub terminal: Item,
     pub bluetooth: Item,
+    pub clipboard: Item,
     pub workspaces: Item,
     pub title: Item,
     pub tray: Item,
@@ -266,6 +284,8 @@ pub struct Config {
     pub battery: Battery,
     #[serde(default)]
     pub items: Items,
+    #[serde(default)]
+    pub clipboard: Clipboard,
     #[serde(default, rename = "button")]
     pub buttons: Vec<Button>,
 }

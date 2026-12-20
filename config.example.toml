@@ -16,6 +16,10 @@ theme = "mocha"
 # terminal = "kitty"     # left out: $TERMINAL, or the first one found installed
 # hover_delay_ms = 250
 
+[clipboard]
+# enabled = true         # remember copied text; needs wl-clipboard
+# limit = 50
+
 [battery]
 # low = 30               # warn, and turn the bar's figure orange
 # critical = 15
@@ -38,6 +42,8 @@ theme = "mocha"
 [items.title]          # window title, subtext
 
 [items.tray]           # app icons; only show applies
+
+[items.clipboard]      # icon \uf328, lavender
 
 [items.system]         # icon \uf2db (chip), mauve
 

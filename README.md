@@ -21,6 +21,7 @@ missing is left out or stays blank.
 | Workspaces, window title, panel placement | Hyprland (`hyprctl`) |
 | Icons | Font Awesome 7, 6 or 5, Free and Brands |
 | Text | JetBrains Mono, or set `font` |
+| Clipboard history | wl-clipboard (`wl-paste`, `wl-copy`) |
 | Volume | PipeWire with WirePlumber (`wpctl`) |
 | Wi-Fi details | NetworkManager (`nmcli`) |
 | Addresses in the network panel | iproute2 (`ip`) |

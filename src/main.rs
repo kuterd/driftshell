@@ -1,10 +1,11 @@
 //! driftshell: the bar, its panels and notifications, running as one process.
 //! `driftshell` starts it. `driftshell launcher [--sysinfo | --power |
 //! --history | --network | --volume | --tray |
-//! --bluetooth]` opens or closes a panel of the one that is running.
+//! --bluetooth | --clipboard]` opens or closes a panel of the one that is running.
 
 mod bar;
 mod bluetooth;
+mod clipboard;
 mod config;
 mod custom;
 mod ipc;

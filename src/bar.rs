@@ -17,6 +17,7 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::{
+    clipboard,
     config::{self, Side},
     custom, notify,
     panel::{self, Level, Panel, Request},
@@ -479,6 +480,8 @@ impl Render for Bar {
             })
             .children(self.custom(Side::Left, cx));
 
+        let copied = button("clipboard", tint(&items.clipboard, theme::lavender()))
+            .child(glyph(&items.clipboard, "\u{f328}"));
         let system = button("sysinfo", tint(&items.system, theme::mauve()))
             .child(glyph(&items.system, "\u{f2db}"));
         let clock = button("clock", tint(&items.clock, theme::lavender()))
@@ -489,6 +492,9 @@ impl Render for Bar {
             .gap(px(8.))
             .children(self.custom(Side::Right, cx))
             .children(self.tray(cx).filter(|_| items.tray.show))
+            .when(items.clipboard.show && clipboard::available(), |d| {
+                d.child(self.opens(copied, Panel::Clipboard, cx))
+            })
             .when(items.system.show, |d| {
                 d.child(self.opens(system, Panel::System, cx))
             })
@@ -521,6 +527,7 @@ pub fn start() {
         panel::serve(cx);
         notify::serve(cx);
         tray::serve(cx);
+        clipboard::serve(cx);
         // One bar on every display, like Waybar.
         for display in cx.displays() {
             let width = display.bounds().size.width - px(2. * SCREEN_MARGIN);

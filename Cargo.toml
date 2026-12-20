@@ -13,4 +13,5 @@ zbus = "5"
 async-channel = "2"
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
+libc = "0.2"
 image = { version = "0.25", default-features = false }

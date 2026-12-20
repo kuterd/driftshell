@@ -68,7 +68,7 @@ pub fn volume() -> Option<(u32, bool)> {
 }
 
 /// Whether a program of this name is on the PATH.
-fn installed(program: &str) -> bool {
+pub fn installed(program: &str) -> bool {
     env::var_os("PATH")
         .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
