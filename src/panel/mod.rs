@@ -6,6 +6,7 @@ mod bluetooth;
 mod clipboard;
 mod desktop;
 mod history;
+mod lockin;
 mod network;
 mod placement;
 mod power;
@@ -44,10 +45,11 @@ pub enum Panel {
     Tray,
     Bluetooth,
     Clipboard,
+    Lockin,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 9] = [
+    pub const ALL: [Panel; 10] = [
         Panel::Apps,
         Panel::System,
         Panel::Power,
@@ -57,6 +59,7 @@ impl Panel {
         Panel::Tray,
         Panel::Bluetooth,
         Panel::Clipboard,
+        Panel::Lockin,
     ];
 
     /// The argument to `driftshell launcher` that asks for this panel.
@@ -71,18 +74,27 @@ impl Panel {
             Panel::Tray => "--tray",
             Panel::Bluetooth => "--bluetooth",
             Panel::Clipboard => "--clipboard",
+            Panel::Lockin => "--lockin",
         }
     }
 
     pub fn opens_on_hover(self) -> bool {
-        !matches!(self, Panel::Power | Panel::Tray | Panel::Clipboard)
+        !matches!(
+            self,
+            Panel::Power | Panel::Tray | Panel::Clipboard | Panel::Lockin
+        )
     }
 
     /// Whether clicking the button of an open panel closes it.
     pub fn click_closes(self) -> bool {
         matches!(
             self,
-            Panel::Power | Panel::History | Panel::Network | Panel::Bluetooth | Panel::Clipboard
+            Panel::Power
+                | Panel::History
+                | Panel::Network
+                | Panel::Bluetooth
+                | Panel::Clipboard
+                | Panel::Lockin
         )
     }
 
@@ -96,6 +108,7 @@ impl Panel {
 
     fn width(self) -> f32 {
         match self {
+            Panel::Lockin => 180.,
             Panel::Tray => 240.,
             Panel::Power => 260.,
             Panel::Volume => 280.,
@@ -123,6 +136,7 @@ enum View {
     Tray,
     Bluetooth(Option<crate::bluetooth::Adapter>),
     Clipboard(clipboard::Clipboard),
+    Lockin,
 }
 
 struct PanelWindow {
@@ -222,6 +236,7 @@ impl PanelWindow {
                     .detach();
                 View::Clipboard(Default::default())
             }
+            Panel::Lockin => View::Lockin,
             Panel::Tray => {
                 cx.observe_global::<crate::tray::Menu>(|_, cx| cx.notify())
                     .detach();
@@ -247,6 +262,7 @@ impl PanelWindow {
             View::Tray => tray::view(cx),
             View::Bluetooth(adapter) => bluetooth::view(adapter, cx),
             View::Clipboard(history) => history.view(cx),
+            View::Lockin => lockin::view(cx),
         }
     }
 

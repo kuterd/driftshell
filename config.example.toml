@@ -20,6 +20,10 @@ theme = "mocha"
 # enabled = true         # remember copied text; needs wl-clipboard
 # limit = 50
 
+[lockin]               # lockin-timer: a quiet countdown to stay on one thing
+# presets = [15, 25]     # minutes
+# seconds = false        # count in seconds rather than whole minutes
+
 [battery]
 # low = 30               # warn, and turn the bar's figure orange
 # critical = 15
@@ -44,6 +48,8 @@ theme = "mocha"
 [items.tray]           # app icons; only show applies
 
 [items.clipboard]      # icon \uf328, lavender
+
+[items.lockin]         # icon \uf252 (hourglass); subtext, peach running, green done
 
 [items.system]         # icon \uf2db (chip), mauve
 

@@ -59,6 +59,24 @@ impl Default for Clipboard {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lockin {
+    /// Lengths on offer, in minutes.
+    pub presets: Vec<u32>,
+    /// Whether the countdown shows seconds too.
+    pub seconds: bool,
+}
+
+impl Default for Lockin {
+    fn default() -> Self {
+        Lockin {
+            presets: vec![15, 25],
+            seconds: false,
+        }
+    }
+}
+
 /// A color for part of the bar: written out, or named after one of the theme's.
 #[derive(Clone, Copy, Debug)]
 pub enum Tint {
@@ -131,6 +149,7 @@ pub struct Items {
     pub terminal: Item,
     pub bluetooth: Item,
     pub clipboard: Item,
+    pub lockin: Item,
     pub workspaces: Item,
     pub title: Item,
     pub tray: Item,
@@ -286,6 +305,8 @@ pub struct Config {
     pub items: Items,
     #[serde(default)]
     pub clipboard: Clipboard,
+    #[serde(default)]
+    pub lockin: Lockin,
     #[serde(default, rename = "button")]
     pub buttons: Vec<Button>,
 }

@@ -19,7 +19,9 @@ use gpui_platform::application;
 use crate::{
     clipboard,
     config::{self, Side},
-    custom, notify,
+    custom,
+    lockin::{self, Lockin},
+    notify,
     panel::{self, Level, Panel, Request},
     status::{self, Network, Status},
     sys,
@@ -141,6 +143,30 @@ impl Bar {
         })
         .detach();
 
+        cx.observe_global::<Lockin>(|_, cx| cx.notify()).detach();
+        // Redraws a running countdown, and only when what it says changes.
+        cx.spawn(async move |this, cx| {
+            let mut last = String::new();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let alive = this.update(cx, |_, cx| {
+                    let seconds = config::get().lockin.seconds;
+                    let timer = cx.global::<Lockin>().0;
+                    let label = timer.map_or(String::new(), |t| t.label(seconds));
+                    if label != last {
+                        last = label;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         cx.observe_global::<Tray>(|_, cx| cx.notify()).detach();
 
         let buttons = &config::get().buttons;
@@ -157,7 +183,7 @@ impl Bar {
     }
 
     /// Makes a button open a panel: on click, and on hover if the panel allows.
-    /// The volume button keeps its click for muting.
+    /// The volume and lockin buttons decide for themselves what a click does.
     fn opens(&self, button: Stateful<Div>, panel: Panel, cx: &mut Context<Self>) -> Stateful<Div> {
         // Notes where the button ends up, so the panel can appear under it.
         let measure = canvas(
@@ -176,7 +202,7 @@ impl Bar {
         button
             .relative()
             .child(measure)
-            .when(panel != Panel::Volume, |button| {
+            .when(!matches!(panel, Panel::Volume | Panel::Lockin), |button| {
                 button.on_click(cx.listener(move |bar, _, _, cx| {
                     bar.pending_panel = None;
                     request(panel, panel.click_closes(), cx);
@@ -315,6 +341,35 @@ impl Bar {
             .child(symbol)
             .when(connected > 0, |d| d.child(connected.to_string()));
         Some(self.opens(content, Panel::Bluetooth, cx))
+    }
+
+    /// A click opens the choice of lengths, except when the timer is done:
+    /// then it starts the same one again. A right click always opens it.
+    fn lockin(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let item = &items().lockin;
+        let timer = cx.global::<Lockin>().0;
+        let usual = match timer {
+            Some(timer) if timer.done() => theme::green(),
+            Some(_) => theme::peach(),
+            None => theme::subtext(),
+        };
+        let content = button("lockin", tint(item, usual))
+            .child(glyph(item, "\u{f252}"))
+            .when_some(timer, |d, timer| {
+                d.child(timer.label(config::get().lockin.seconds))
+            })
+            .on_click(cx.listener(|bar, _, _, cx| {
+                bar.pending_panel = None;
+                match cx.global::<Lockin>().0 {
+                    Some(timer) if timer.done() => lockin::start(timer.minutes, cx),
+                    _ => request(Panel::Lockin, true, cx),
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|_, _, _, cx| request(Panel::Lockin, false, cx)),
+            );
+        self.opens(content, Panel::Lockin, cx)
     }
 
     fn volume(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -492,6 +547,7 @@ impl Render for Bar {
             .gap(px(8.))
             .children(self.custom(Side::Right, cx))
             .children(self.tray(cx).filter(|_| items.tray.show))
+            .when(items.lockin.show, |d| d.child(self.lockin(cx)))
             .when(items.clipboard.show && clipboard::available(), |d| {
                 d.child(self.opens(copied, Panel::Clipboard, cx))
             })
@@ -528,6 +584,7 @@ pub fn start() {
         notify::serve(cx);
         tray::serve(cx);
         clipboard::serve(cx);
+        lockin::serve(cx);
         // One bar on every display, like Waybar.
         for display in cx.displays() {
             let width = display.bounds().size.width - px(2. * SCREEN_MARGIN);
