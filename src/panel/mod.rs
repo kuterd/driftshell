@@ -8,17 +8,20 @@ mod network;
 mod placement;
 mod power;
 mod system;
+mod volume;
 mod widgets;
 
 use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton,
-    ScrollDelta, ScrollEvent, Size, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, div, layer_shell::*, point, prelude::*, px, rgba,
+    MouseMoveEvent, ScrollDelta, ScrollEvent, Size, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, layer_shell::*, point, prelude::*,
+    px, rgba,
 };
 
 pub use placement::record_button;
+pub use volume::{Level, glyph as volume_glyph};
 
 use crate::{ipc, notify, sys, theme};
 
@@ -33,15 +36,17 @@ pub enum Panel {
     Power,
     History,
     Network,
+    Volume,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [
+    pub const ALL: [Panel; 6] = [
         Panel::Apps,
         Panel::System,
         Panel::Power,
         Panel::History,
         Panel::Network,
+        Panel::Volume,
     ];
 
     /// The argument to `driftshell launcher` that asks for this panel.
@@ -52,6 +57,7 @@ impl Panel {
             Panel::Power => "--power",
             Panel::History => "--history",
             Panel::Network => "--network",
+            Panel::Volume => "--volume",
         }
     }
 
@@ -72,6 +78,7 @@ impl Panel {
     fn width(self) -> f32 {
         match self {
             Panel::Power => 260.,
+            Panel::Volume => 280.,
             Panel::Apps => 320.,
             Panel::System | Panel::History | Panel::Network => 340.,
         }
@@ -91,6 +98,7 @@ enum View {
     Power(power::Info),
     History,
     Network(network::Info),
+    Volume(volume::Volume),
 }
 
 struct PanelWindow {
@@ -157,6 +165,29 @@ impl PanelWindow {
                 poll(cx, now, second * 2, state, network::read, View::Network);
                 View::Network(Default::default())
             }
+            Panel::Volume => {
+                // Follow changes made elsewhere, such as by the volume keys.
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(second).await;
+                        let level = cx
+                            .background_executor()
+                            .spawn(async { sys::volume() })
+                            .await;
+                        let alive = this.update(cx, |shown, cx| {
+                            if let View::Volume(volume) = &mut shown.view {
+                                volume.refresh(level);
+                                cx.notify();
+                            }
+                        });
+                        if alive.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                View::Volume(volume::Volume::new())
+            }
             Panel::History => {
                 cx.observe_global::<notify::Center>(|_, cx| cx.notify())
                     .detach();
@@ -173,6 +204,7 @@ impl PanelWindow {
             View::Power(info) => power::view(info),
             View::History => history::view(cx),
             View::Network(info) => network::view(info),
+            View::Volume(volume) => volume.view(cx),
         }
     }
 
@@ -190,10 +222,22 @@ impl PanelWindow {
             ScrollDelta::Lines(lines) => lines.y,
             ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
         };
-        if let View::Apps(apps) = &mut self.view
-            && y != 0.
-        {
-            apps.move_by(if y > 0. { -1 } else { 1 });
+        if y == 0. {
+            return;
+        }
+        match &mut self.view {
+            View::Apps(apps) => apps.move_by(if y > 0. { -1 } else { 1 }),
+            View::Volume(volume) => volume.step(if y > 0. { 5 } else { -5 }, cx),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// A slider drag carries on even when the pointer strays off the slider.
+    fn drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let View::Volume(volume) = &mut self.view {
+            let held = event.pressed_button == Some(MouseButton::Left);
+            volume.drag(event.position.x, held, cx);
             cx.notify();
         }
     }
@@ -226,6 +270,15 @@ impl Render for PanelWindow {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(Self::scroll))
+            .on_mouse_move(cx.listener(Self::drag))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|shown, _, _, _| {
+                    if let View::Volume(volume) = &mut shown.view {
+                        volume.release();
+                    }
+                }),
+            )
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .on_mouse_down(MouseButton::Right, |_, window, _| window.remove_window())
             .child(panel)

@@ -71,13 +71,6 @@ fn network() -> Network {
     found
 }
 
-fn volume() -> Option<(u32, bool)> {
-    // "Volume: 0.45" or "Volume: 0.45 [MUTED]"
-    let out = sys::output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
-    let level: f32 = out.split_whitespace().nth(1)?.parse().ok()?;
-    Some(((level * 100.0).round() as u32, out.contains("MUTED")))
-}
-
 pub fn read() -> Status {
     let mut workspaces: Vec<i64> = sys::hyprctl("workspaces")
         .as_array()
@@ -96,7 +89,7 @@ pub fn read() -> Status {
             .unwrap_or_default()
             .to_string(),
         network: network(),
-        volume: volume(),
+        volume: sys::volume(),
         battery: sys::battery().map(|b| (b.percent, b.charging())),
         clock: chrono::Local::now()
             .format("%a %e %b  ·  %H:%M")

@@ -17,7 +17,7 @@ use gpui_platform::application;
 
 use crate::{
     notify,
-    panel::{self, Panel, Request},
+    panel::{self, Level, Panel, Request},
     status::{self, Network, Status},
     sys,
     theme::{self, BAR_HEIGHT, BAR_TOP, SCREEN_MARGIN},
@@ -93,6 +93,13 @@ impl Bar {
         })
         .detach();
 
+        cx.observe_global::<Level>(|bar, cx| {
+            let Level(percent, muted) = *cx.global::<Level>();
+            bar.status.volume = Some((percent, muted));
+            cx.notify();
+        })
+        .detach();
+
         Bar {
             status: Status::default(),
             pending_panel: None,
@@ -100,6 +107,7 @@ impl Bar {
     }
 
     /// Makes a button open a panel: on click, and on hover if the panel allows.
+    /// The volume button keeps its click for muting.
     fn opens(&self, button: Stateful<Div>, panel: Panel, cx: &mut Context<Self>) -> Stateful<Div> {
         // Notes where the button ends up, so the panel can appear under it.
         let measure = canvas(
@@ -118,10 +126,12 @@ impl Bar {
         button
             .relative()
             .child(measure)
-            .on_click(cx.listener(move |bar, _, _, cx| {
-                bar.pending_panel = None;
-                request(panel, panel.click_closes(), cx);
-            }))
+            .when(panel != Panel::Volume, |button| {
+                button.on_click(cx.listener(move |bar, _, _, cx| {
+                    bar.pending_panel = None;
+                    request(panel, panel.click_closes(), cx);
+                }))
+            })
             .when(panel.opens_on_hover(), |button| {
                 button.on_hover(cx.listener(move |bar, hovered: &bool, _, cx| {
                     bar.pending_panel = hovered.then(|| {
@@ -173,27 +183,21 @@ impl Bar {
         self.opens(content, Panel::Network, cx)
     }
 
-    fn volume(&self) -> Option<Stateful<Div>> {
+    fn volume(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (percent, muted) = self.status.volume?;
-        let (glyph, label, color) = if muted {
-            ("\u{f6a9}", "muted".to_string(), theme::MUTED)
+        let (label, color) = if muted {
+            ("muted".to_string(), theme::MUTED)
         } else {
-            let glyph = match percent {
-                0..34 => "\u{f026}",
-                34..67 => "\u{f027}",
-                _ => "\u{f028}",
-            };
-            (glyph, format!("{percent}%"), theme::YELLOW)
+            (format!("{percent}%"), theme::YELLOW)
         };
-        Some(
-            button("volume", color)
-                .on_click(|_, _, _| {
-                    let args = ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
-                    sys::spawn("wpctl", args.map(String::from).to_vec());
-                })
-                .child(icon(glyph))
-                .child(label),
-        )
+        let content = button("volume", color)
+            .on_click(|_, _, _| {
+                let args = ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
+                sys::spawn("wpctl", args.map(String::from).to_vec());
+            })
+            .child(icon(panel::volume_glyph(percent, muted)))
+            .child(label);
+        Some(self.opens(content, Panel::Volume, cx))
     }
 
     fn battery(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -258,7 +262,7 @@ impl Render for Bar {
             .gap(px(8.))
             .child(self.opens(system, Panel::System, cx))
             .child(self.network(cx))
-            .children(self.volume())
+            .children(self.volume(cx))
             .children(self.battery(cx))
             .child(self.opens(clock, Panel::History, cx));
 

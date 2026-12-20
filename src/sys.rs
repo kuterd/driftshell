@@ -57,3 +57,11 @@ pub fn battery() -> Option<Battery> {
     }
     None
 }
+
+/// The default output's volume in percent, and whether it is muted.
+pub fn volume() -> Option<(u32, bool)> {
+    // "Volume: 0.45" or "Volume: 0.45 [MUTED]"
+    let out = output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
+    let level: f32 = out.split_whitespace().nth(1)?.parse().ok()?;
+    Some(((level * 100.0).round() as u32, out.contains("MUTED")))
+}
