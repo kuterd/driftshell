@@ -20,6 +20,21 @@ pub struct Incoming {
     pub timeout: i32,
 }
 
+impl Incoming {
+    /// The shell's own warning that the settings file was not used.
+    pub fn config_error(error: &str) -> Self {
+        Incoming {
+            id: u32::MAX,
+            app: "driftshell".into(),
+            summary: "Settings not applied".into(),
+            body: error.into(),
+            urgency: 2,
+            has_default_action: false,
+            timeout: -1,
+        }
+    }
+}
+
 pub enum Event {
     Show(Incoming),
     Close(u32),

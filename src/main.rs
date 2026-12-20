@@ -3,6 +3,7 @@
 //! --history | --network | --volume]` opens or closes a panel of the one that is running.
 
 mod bar;
+mod config;
 mod ipc;
 mod notify;
 mod panel;

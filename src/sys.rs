@@ -17,9 +17,10 @@ pub fn output(program: &str, args: &[&str]) -> Option<String> {
 }
 
 /// Runs a command without waiting for it, and reaps it when it exits.
-pub fn spawn(program: &'static str, args: Vec<String>) {
+pub fn spawn(program: &str, args: Vec<String>) {
+    let program = program.to_string();
     thread::spawn(move || {
-        if let Err(error) = Command::new(program).args(args).status() {
+        if let Err(error) = Command::new(&program).args(args).status() {
             eprintln!("driftshell: {program}: {error}");
         }
     });

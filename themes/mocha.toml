@@ -1,0 +1,34 @@
+[colors]
+background     = "#181825"
+foreground     = "#cdd6f4"
+bright_subtext = "#bac2de"
+subtext        = "#a6adc8"
+dim            = "#7f849c"
+muted          = "#6c7086"
+surface        = "#313244"
+surface_dim    = "#232336"
+dark           = "#11111b"
+accent         = "#89b4fa"
+accent_hover   = "#b4d0fb"
+overlay        = "#ffffff"
+red            = "#f38ba8"
+peach          = "#fab387"
+yellow         = "#f9e2af"
+green          = "#a6e3a1"
+teal           = "#94e2d5"
+mauve          = "#cba6f7"
+lavender       = "#b4befe"
+
+[wallpaper]
+background = "#11111b"
+# From the faintest character to the brightest.
+colors = [
+    "#313244",
+    "#45475a",
+    "#4a5578",
+    "#56689a",
+    "#6b86c0",
+    "#89b4fa",
+    "#b4befe",
+    "#cba6f7",
+]

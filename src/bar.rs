@@ -16,15 +16,12 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::{
-    notify,
+    config, notify,
     panel::{self, Level, Panel, Request},
     status::{self, Network, Status},
     sys,
     theme::{self, BAR_HEIGHT, BAR_TOP, SCREEN_MARGIN},
 };
-
-/// How long the pointer must rest on a button before its panel opens.
-const HOVER_DELAY: Duration = Duration::from_millis(250);
 
 fn pill(color: u32) -> Div {
     div()
@@ -35,8 +32,8 @@ fn pill(color: u32) -> Div {
         .px(px(14.))
         .rounded_full()
         .border_1()
-        .border_color(rgba(theme::FAINT))
-        .bg(rgba(theme::PILL))
+        .border_color(rgba(theme::alpha(theme::overlay(), 0x14)))
+        .bg(rgba(theme::alpha(theme::background(), 0xe6)))
         .text_color(rgba(color))
 }
 
@@ -44,7 +41,7 @@ fn button(id: &'static str, color: u32) -> Stateful<Div> {
     pill(color)
         .id(id)
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(theme::HOVER)))
+        .hover(|style| style.bg(rgba(theme::surface())))
 }
 
 fn icon(glyph: &'static str) -> Div {
@@ -136,7 +133,9 @@ impl Bar {
                 button.on_hover(cx.listener(move |bar, hovered: &bool, _, cx| {
                     bar.pending_panel = hovered.then(|| {
                         cx.spawn(async move |_, cx| {
-                            cx.background_executor().timer(HOVER_DELAY).await;
+                            cx.background_executor()
+                                .timer(Duration::from_millis(config::get().bar.hover_delay_ms))
+                                .await;
                             cx.update(|cx| request(panel, false, cx));
                         })
                     });
@@ -146,7 +145,7 @@ impl Bar {
 
     fn workspaces(&self) -> Div {
         let active = self.status.active_workspace;
-        pill(theme::DIM)
+        pill(theme::dim())
             .px(px(4.))
             .gap(px(4.))
             .children(self.status.workspaces.iter().map(|&id| {
@@ -160,10 +159,10 @@ impl Bar {
                     .rounded_full()
                     .cursor_pointer()
                     .when(id == active, |d| {
-                        d.bg(rgba(theme::BLUE)).text_color(rgba(theme::DARK))
+                        d.bg(rgba(theme::accent())).text_color(rgba(theme::dark()))
                     })
                     .when(id != active, |d| {
-                        d.hover(|style| style.bg(rgba(theme::HOVER)))
+                        d.hover(|style| style.bg(rgba(theme::surface())))
                     })
                     .on_click(move |_, _, _| {
                         let lua = format!("hl.dsp.focus({{ workspace = {id} }})");
@@ -175,9 +174,9 @@ impl Bar {
 
     fn network(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (glyph, label, color) = match self.status.network {
-            Network::Ethernet => ("\u{f796}", "online", theme::TEAL),
-            Network::Wifi => ("\u{f1eb}", "online", theme::TEAL),
-            Network::Offline => ("\u{f127}", "offline", theme::RED),
+            Network::Ethernet => ("\u{f796}", "online", theme::teal()),
+            Network::Wifi => ("\u{f1eb}", "online", theme::teal()),
+            Network::Offline => ("\u{f127}", "offline", theme::red()),
         };
         let content = button("network", color).child(icon(glyph)).child(label);
         self.opens(content, Panel::Network, cx)
@@ -186,9 +185,9 @@ impl Bar {
     fn volume(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (percent, muted) = self.status.volume?;
         let (label, color) = if muted {
-            ("muted".to_string(), theme::MUTED)
+            ("muted".to_string(), theme::muted())
         } else {
-            (format!("{percent}%"), theme::YELLOW)
+            (format!("{percent}%"), theme::yellow())
         };
         let content = button("volume", color)
             .on_click(|_, _, _| {
@@ -213,16 +212,17 @@ impl Bar {
                 _ => "\u{f240}",
             }
         };
-        let critical = percent <= 15 && !charging;
+        let limits = &config::get().battery;
+        let critical = percent <= limits.critical && !charging;
         let color = match percent {
-            _ if critical => theme::DARK,
-            0..=30 if !charging => theme::PEACH,
-            _ => theme::GREEN,
+            _ if critical => theme::dark(),
+            p if p <= limits.low && !charging => theme::peach(),
+            _ => theme::green(),
         };
         let content = button("battery", color)
             .when(critical, |d| {
-                d.bg(rgba(theme::RED))
-                    .hover(|style| style.bg(rgba(theme::RED)))
+                d.bg(rgba(theme::red()))
+                    .hover(|style| style.bg(rgba(theme::red())))
             })
             .child(icon(glyph))
             .child(format!("{percent}%"));
@@ -237,13 +237,13 @@ impl Render for Bar {
             title.push('…');
         }
 
-        let apps = button("apps", theme::DARK)
-            .bg(rgba(theme::BLUE))
-            .hover(|style| style.bg(rgba(theme::BLUE_HOVER)))
+        let apps = button("apps", theme::dark())
+            .bg(rgba(theme::accent()))
+            .hover(|style| style.bg(rgba(theme::accent_hover())))
             .font_weight(FontWeight::EXTRA_BOLD)
             .child("Apps");
-        let terminal = button("terminal", theme::GREEN)
-            .on_click(|_, _, _| sys::spawn("terminator", vec![]))
+        let terminal = button("terminal", theme::green())
+            .on_click(|_, _, _| sys::spawn(&config::get().bar.terminal, vec![]))
             .child(icon("\u{f120}"));
         let left = div()
             .flex()
@@ -252,11 +252,11 @@ impl Render for Bar {
             .child(terminal)
             .child(self.workspaces())
             .when(!title.is_empty(), |d| {
-                d.child(pill(theme::SUBTEXT).child(title))
+                d.child(pill(theme::subtext()).child(title))
             });
 
-        let system = button("sysinfo", theme::MAUVE).child(icon("\u{f2db}"));
-        let clock = button("clock", theme::LAVENDER).child(self.status.clock.clone());
+        let system = button("sysinfo", theme::mauve()).child(icon("\u{f2db}"));
+        let clock = button("clock", theme::lavender()).child(self.status.clock.clone());
         let right = div()
             .flex()
             .gap(px(8.))
@@ -272,10 +272,10 @@ impl Render for Bar {
             .flex()
             .items_center()
             .justify_between()
-            .font_family(theme::FONT)
+            .font_family(theme::font())
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(12.))
-            .text_color(rgba(theme::TEXT))
+            .text_color(rgba(theme::foreground()))
             .child(left)
             .child(right)
     }

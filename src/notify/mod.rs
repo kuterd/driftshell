@@ -1,5 +1,6 @@
 //! Notifications: receiving them, popping them up and remembering them.
 
+mod battery;
 mod popup;
 mod server;
 
@@ -9,7 +10,7 @@ use gpui::{App, Global, WindowHandle};
 use serde_json::{Value, json};
 use zbus::blocking::Connection;
 
-use crate::ipc;
+use crate::{config, ipc};
 use server::{Event, Incoming};
 
 const HISTORY_LIMIT: usize = 50;
@@ -198,12 +199,19 @@ pub fn clear(cx: &mut App) {
 
 pub fn serve(cx: &mut App) {
     let history = load();
-    let last_id = history.iter().map(|n| n.id).max().unwrap_or(0);
+    // The shell's own warnings use the very top ids, which apps never reach.
+    let last_id = history
+        .iter()
+        .map(|n| n.id)
+        .filter(|id| *id < battery::ID)
+        .max()
+        .unwrap_or(0);
     cx.set_global(Center {
         history,
         ..Default::default()
     });
     let (sender, events) = async_channel::unbounded();
+    battery::watch(cx);
 
     cx.spawn(async move |cx| {
         // Another daemon may still be running, so keep trying.
@@ -221,6 +229,9 @@ pub fn serve(cx: &mut App) {
                 Err(_) => {}
             }
             cx.background_executor().timer(Duration::from_secs(5)).await;
+        }
+        if let Some(error) = config::error() {
+            cx.update(|cx| show(Incoming::config_error(error), cx));
         }
         while let Ok(event) = events.recv().await {
             cx.update(|cx| match event {

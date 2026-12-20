@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::config;
+
 /// Argument that makes the program draw the bar instead of supervising it.
 pub const UI_FLAG: &str = "--ui";
 
@@ -71,6 +73,7 @@ fn monitor_changes() -> mpsc::Receiver<()> {
 
 pub fn run() -> std::io::Result<()> {
     let changes = monitor_changes();
+    let mut settings = config::stamp();
     let mut ui = start_ui()?;
     let mut started = Instant::now();
     let mut quick_failures = 0;
@@ -80,6 +83,12 @@ pub fn run() -> std::io::Result<()> {
             Ok(()) => {
                 // Let the layout settle; one unplug can report several events.
                 while changes.recv_timeout(Duration::from_secs(1)).is_ok() {}
+                quick_failures = 0;
+                true
+            }
+            // New settings are picked up by starting the UI afresh.
+            Err(RecvTimeoutError::Timeout) if config::stamp() != settings => {
+                settings = config::stamp();
                 quick_failures = 0;
                 true
             }

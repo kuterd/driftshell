@@ -128,9 +128,13 @@ impl Volume {
             .justify_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|style| style.bg(rgba(theme::HOVER)))
+            .hover(|style| style.bg(rgba(theme::surface())))
             .font_family(theme::ICON_FONT)
-            .text_color(rgba(if muted { theme::MUTED } else { theme::YELLOW }))
+            .text_color(rgba(if muted {
+                theme::muted()
+            } else {
+                theme::yellow()
+            }))
             .on_click(cx.listener(|shown, _, _, cx| {
                 if let View::Volume(volume) = &mut shown.view
                     && let Some((percent, muted)) = volume.level
@@ -142,7 +146,11 @@ impl Volume {
             .child(glyph(percent, muted));
 
         let track = self.track.clone();
-        let fill = if muted { theme::MUTED } else { theme::YELLOW };
+        let fill = if muted {
+            theme::muted()
+        } else {
+            theme::yellow()
+        };
         let slider = div()
             .relative()
             .flex_1()
@@ -162,7 +170,7 @@ impl Volume {
                     .w_full()
                     .h(px(8.))
                     .rounded_full()
-                    .bg(rgba(theme::FAINT))
+                    .bg(rgba(theme::alpha(theme::overlay(), 0x14)))
                     .child(
                         div()
                             .h_full()

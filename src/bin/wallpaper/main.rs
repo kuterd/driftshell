@@ -1,7 +1,9 @@
 //! Animated ASCII wallpaper: a slice through 3D Perlin noise that moves along
-//! the Z axis when `wallpaperctl` asks it to.
-//! Usage: `wallpaper [--seed N] [--speed Z] [--fps N]`
+//! the Z axis when `wallpaperctl` asks it to. Set up in the `[wallpaper]`
+//! section of driftshell's settings.
 
+#[path = "../../config.rs"]
+mod config;
 mod control;
 mod motion;
 mod noise;
@@ -16,7 +18,7 @@ use std::{
 use gpui::{
     App, Bounds, Context, Entity, FontId, FontWeight, GlyphId, Hsla, Pixels, Size, TextRun, Window,
     WindowBounds, WindowKind, WindowOptions, canvas, div, fill, font, layer_shell::*, point,
-    prelude::*, px, rgb,
+    prelude::*, px, rgba,
 };
 use gpui_platform::application;
 use motion::Motion;
@@ -29,19 +31,18 @@ const FONT_SIZE: f32 = 12.;
 const SCALE: f32 = 1. / 280.;
 /// Gives the 3D noise the same spread as the 2D noise the bands were chosen for.
 const GAIN: f32 = 1.11;
-const BACKGROUND: u32 = 0x11111b;
-
-/// Upper limit, character and color. `None` leaves the background showing.
-const BANDS: [(f32, Option<(char, u32)>); 9] = [
-    (-0.30, None),
-    (-0.18, Some(('·', 0x313244))),
-    (-0.08, Some((':', 0x45475a))),
-    (0.02, Some(('-', 0x4a5578))),
-    (0.11, Some(('=', 0x56689a))),
-    (0.19, Some(('+', 0x6b86c0))),
-    (0.27, Some(('*', 0x89b4fa))),
-    (0.35, Some(('#', 0xb4befe))),
-    (f32::INFINITY, Some(('@', 0xcba6f7))),
+/// Upper limit of each band of noise. The first is left blank and the others
+/// take the configured characters and colors in turn.
+const BANDS: [f32; 9] = [
+    -0.30,
+    -0.18,
+    -0.08,
+    0.02,
+    0.11,
+    0.19,
+    0.27,
+    0.35,
+    f32::INFINITY,
 ];
 
 #[derive(Clone, Copy)]
@@ -63,13 +64,20 @@ struct Glyph {
 
 /// Shapes each band's character once; frames then only place the glyphs.
 fn glyphs(window: &mut Window) -> Vec<Option<Glyph>> {
-    let mut face = font("JetBrains Mono");
+    let settings = config::get();
+    let mut face = font(settings.font.clone());
     face.weight = FontWeight::NORMAL;
-    BANDS
-        .iter()
-        .map(|(_, band)| {
-            let (character, color) = (*band)?;
-            let color: Hsla = rgb(color).into();
+    let drawn = settings
+        .wallpaper
+        .characters
+        .chars()
+        .zip(settings.wallpaper.colors)
+        .map(Some);
+    std::iter::once(None)
+        .chain(drawn)
+        .map(|band| {
+            let (character, color) = band?;
+            let color: Hsla = rgba(color.0).into();
             let text = character.to_string();
             let run = TextRun {
                 len: text.len(),
@@ -122,6 +130,12 @@ fn animate_on_request(settings: Settings, motion: Entity<Motion>, cx: &mut App) 
                 .await;
             listener = back;
             let Some(length) = request else { continue };
+            // Zero asks for the configured length.
+            let length = if length.is_zero() {
+                Duration::from_secs_f32(config::get().wallpaper.burst_seconds.clamp(0.1, 60.))
+            } else {
+                length
+            };
             let already_moving = cx.update(|cx| {
                 motion.update(cx, |motion, _| {
                     let moving = motion.moving();
@@ -164,7 +178,8 @@ impl Render for Wallpaper {
             canvas(
                 |_, _, _| {},
                 move |bounds: Bounds<Pixels>, _, window, _| {
-                    window.paint_quad(fill(bounds, rgb(BACKGROUND)));
+                    let background = config::get().wallpaper.background;
+                    window.paint_quad(fill(bounds, rgba(background.0)));
                     let glyphs = glyphs(window);
                     let columns = (f32::from(bounds.size.width) / CELL_W).ceil() as usize;
                     let rows = (f32::from(bounds.size.height) / CELL_H).ceil() as usize;
@@ -172,8 +187,9 @@ impl Render for Wallpaper {
                         for column in 0..columns {
                             let (x, y) = (column as f32 * CELL_W, row as f32 * CELL_H);
                             let n = GAIN * perlin.fractal(x * SCALE, y * SCALE, z);
-                            let band = BANDS.iter().position(|(limit, _)| n < *limit);
-                            let Some(Some(glyph)) = band.map(|b| glyphs[b]) else {
+                            let band = BANDS.iter().position(|limit| n < *limit);
+                            let Some(Some(glyph)) = band.and_then(|b| glyphs.get(b).copied())
+                            else {
                                 continue;
                             };
                             let origin = bounds.origin
@@ -195,17 +211,11 @@ impl Render for Wallpaper {
 }
 
 fn settings() -> Settings {
-    let args: Vec<String> = env::args().collect();
-    let value = |flag: &str, default: f32| {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1)?.parse().ok())
-            .unwrap_or(default)
-    };
+    let wallpaper = &config::get().wallpaper;
     Settings {
-        seed: value("--seed", 7.) as u64,
-        speed: value("--speed", 0.2),
-        fps: value("--fps", 30.).clamp(1., 60.),
+        seed: wallpaper.seed,
+        speed: wallpaper.speed,
+        fps: wallpaper.fps.clamp(1., 60.),
     }
 }
 

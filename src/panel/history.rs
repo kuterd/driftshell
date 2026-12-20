@@ -10,9 +10,9 @@ use crate::{
 
 fn entry(note: &Note) -> Div {
     let color = if note.urgency == 2 {
-        theme::RED
+        theme::red()
     } else {
-        theme::MUTED
+        theme::muted()
     };
     let heading = div()
         .flex()
@@ -30,7 +30,7 @@ fn entry(note: &Note) -> Div {
         .px(px(10.))
         .py(px(8.))
         .rounded(px(10.))
-        .bg(rgba(0xffffff0a))
+        .bg(rgba(theme::alpha(theme::overlay(), 0x0a)))
         .child(heading)
         .child(
             div()
@@ -56,8 +56,12 @@ pub fn view(cx: &mut Context<PanelWindow>) -> Div {
         .py(px(2.))
         .rounded_full()
         .cursor_pointer()
-        .bg(rgba(theme::FAINT))
-        .hover(|style| style.bg(rgba(theme::BLUE)).text_color(rgba(theme::DARK)))
+        .bg(rgba(theme::alpha(theme::overlay(), 0x14)))
+        .hover(|style| {
+            style
+                .bg(rgba(theme::accent()))
+                .text_color(rgba(theme::dark()))
+        })
         .on_click(|_, _, cx| notify::clear(cx))
         .child("Clear");
     let heading = div()

@@ -11,7 +11,8 @@ const USAGE: &str = "usage: wallpaperctl animate [seconds]";
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let seconds = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["animate"] => Some(0.8),
+        // Zero leaves the length to the wallpaper's settings.
+        ["animate"] => Some(0.),
         ["animate", seconds] => seconds.parse::<f64>().ok().filter(|s| *s > 0.),
         _ => None,
     };

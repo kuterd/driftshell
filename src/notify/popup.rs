@@ -19,16 +19,16 @@ pub struct Stack {
 fn card(note: &Note, cx: &mut Context<Stack>) -> impl IntoElement + use<> {
     let id = note.id;
     let accent = match note.urgency {
-        0 => theme::MUTED,
-        2 => theme::RED,
-        _ => theme::BLUE,
+        0 => theme::muted(),
+        2 => theme::red(),
+        _ => theme::accent(),
     };
     let heading = div()
         .flex()
         .items_center()
         .gap(px(7.))
         .text_size(px(11.))
-        .text_color(rgba(theme::DIM))
+        .text_color(rgba(theme::dim()))
         .child(
             div()
                 .size(px(7.))
@@ -49,14 +49,14 @@ fn card(note: &Note, cx: &mut Context<Stack>) -> impl IntoElement + use<> {
         .rounded(px(14.))
         .border_1()
         .border_color(rgba(if note.urgency == 2 {
-            0xf38ba880
+            theme::alpha(theme::red(), 0x80)
         } else {
-            theme::OUTLINE
+            theme::alpha(theme::overlay(), 0x1f)
         }))
-        .bg(rgba(0x181825f5))
+        .bg(rgba(theme::alpha(theme::background(), 0xf5)))
         .overflow_hidden()
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(0x232336ff)))
+        .hover(|style| style.bg(rgba(theme::surface_dim())))
         .on_click(cx.listener(move |_, _, _, cx| activate(id, cx)))
         .on_mouse_down(
             MouseButton::Right,
@@ -71,7 +71,7 @@ fn card(note: &Note, cx: &mut Context<Stack>) -> impl IntoElement + use<> {
         )
         .child(
             div()
-                .text_color(rgba(theme::BRIGHT_SUBTEXT))
+                .text_color(rgba(theme::bright_subtext()))
                 .line_clamp(2)
                 .child(note.body.clone()),
         )
@@ -84,9 +84,9 @@ impl Render for Stack {
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .font_family(theme::FONT)
+            .font_family(theme::font())
             .text_size(px(12.))
-            .text_color(rgba(theme::TEXT))
+            .text_color(rgba(theme::foreground()))
             .children(self.notes.iter().map(|note| card(note, cx)))
     }
 }

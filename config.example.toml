@@ -1,0 +1,28 @@
+# driftshell settings. Copy to ~/.config/driftshell/config.toml.
+# Everything is optional, and saving the file applies it straight away.
+
+# "mocha", "gruvbox", "nord", or the name of a file in
+# ~/.config/driftshell/themes/ (same layout as the ones in themes/).
+theme = "mocha"
+
+# font = "JetBrains Mono"
+
+# Override single colors of the theme, as "#rrggbb" or "#rrggbbaa".
+[colors]
+# accent = "#f5c2e7"
+
+[bar]
+# terminal = "terminator"
+# hover_delay_ms = 250
+
+[battery]
+# low = 30               # warn, and turn the bar's figure orange
+# critical = 15
+
+[wallpaper]
+# speed = 0.2            # how fast the noise moves while animating
+# burst_seconds = 0.8    # how long one workspace switch animates it
+# fps = 30
+# seed = 7
+# characters = "·:-=+*#@"
+# background = "#11111b"

@@ -255,18 +255,18 @@ impl Render for PanelWindow {
             .p(px(10.))
             .rounded(px(14.))
             .border_1()
-            .border_color(rgba(theme::OUTLINE))
-            .bg(rgba(theme::PANEL))
+            .border_color(rgba(theme::alpha(theme::overlay(), 0x1f)))
+            .bg(rgba(theme::alpha(theme::background(), 0xf2)))
             // Clicks inside the panel must not reach the backdrop.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.content(cx));
 
         div()
             .size_full()
-            .font_family(theme::FONT)
+            .font_family(theme::font())
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(12.))
-            .text_color(rgba(theme::TEXT))
+            .text_color(rgba(theme::foreground()))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(Self::scroll))

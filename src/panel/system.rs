@@ -119,13 +119,13 @@ fn meter(used: f32) -> Div {
         .h(px(6.))
         .mr(px(10.))
         .rounded_full()
-        .bg(rgba(theme::FAINT))
+        .bg(rgba(theme::alpha(theme::overlay(), 0x14)))
         .child(
             div()
                 .h_full()
                 .w(relative(used.clamp(0., 1.)))
                 .rounded_full()
-                .bg(rgba(theme::BLUE)),
+                .bg(rgba(theme::accent())),
         )
 }
 

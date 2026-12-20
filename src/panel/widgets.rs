@@ -10,7 +10,7 @@ pub fn column() -> Div {
 }
 
 pub fn note(text: &'static str) -> Div {
-    div().text_color(rgba(theme::MUTED)).child(text)
+    div().text_color(rgba(theme::muted())).child(text)
 }
 
 /// A name on the left and a figure on the right.

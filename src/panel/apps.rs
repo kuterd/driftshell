@@ -80,7 +80,9 @@ impl Apps {
 
     pub fn view(&self, cx: &mut Context<PanelWindow>) -> Div {
         let search = if self.query.is_empty() {
-            div().text_color(rgba(theme::MUTED)).child("Search apps...")
+            div()
+                .text_color(rgba(theme::muted()))
+                .child("Search apps...")
         } else {
             div().child(self.query.clone())
         };
@@ -102,7 +104,7 @@ impl Apps {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .when(row == self.selected, |d| {
-                        d.bg(rgba(theme::BLUE)).text_color(rgba(theme::DARK))
+                        d.bg(rgba(theme::accent())).text_color(rgba(theme::dark()))
                     })
                     .on_mouse_move(cx.listener(move |shown, _, _, cx| {
                         if let View::Apps(apps) = &mut shown.view
