@@ -14,14 +14,15 @@ mod system;
 mod tray;
 mod volume;
 mod widgets;
+mod windows;
 
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton,
-    MouseMoveEvent, ScrollDelta, ScrollEvent, Size, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, layer_shell::*, point, prelude::*,
-    px, rgba,
+    App, Bounds, Context, Div, FocusHandle, FontWeight, Global, KeyDownEvent,
+    ModifiersChangedEvent, MouseButton, MouseMoveEvent, ScrollDelta, ScrollEvent, Size, Task,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
+    layer_shell::*, point, prelude::*, px, rgba,
 };
 
 pub use desktop::find_icon;
@@ -46,10 +47,11 @@ pub enum Panel {
     Bluetooth,
     Clipboard,
     Lockin,
+    Windows,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 10] = [
+    pub const ALL: [Panel; 11] = [
         Panel::Apps,
         Panel::System,
         Panel::Power,
@@ -60,6 +62,7 @@ impl Panel {
         Panel::Bluetooth,
         Panel::Clipboard,
         Panel::Lockin,
+        Panel::Windows,
     ];
 
     /// The argument to `driftshell launcher` that asks for this panel.
@@ -75,13 +78,14 @@ impl Panel {
             Panel::Bluetooth => "--bluetooth",
             Panel::Clipboard => "--clipboard",
             Panel::Lockin => "--lockin",
+            Panel::Windows => "--windows",
         }
     }
 
     pub fn opens_on_hover(self) -> bool {
         !matches!(
             self,
-            Panel::Power | Panel::Tray | Panel::Clipboard | Panel::Lockin
+            Panel::Power | Panel::Tray | Panel::Clipboard | Panel::Lockin | Panel::Windows
         )
     }
 
@@ -102,7 +106,7 @@ impl Panel {
     fn takes_keyboard(self) -> bool {
         matches!(
             self,
-            Panel::Apps | Panel::System | Panel::Power | Panel::Clipboard
+            Panel::Apps | Panel::System | Panel::Power | Panel::Clipboard | Panel::Windows
         )
     }
 
@@ -114,6 +118,7 @@ impl Panel {
             Panel::Volume => 280.,
             Panel::Apps | Panel::Bluetooth => 320.,
             Panel::Clipboard => 380.,
+            Panel::Windows => 460.,
             Panel::System | Panel::History | Panel::Network => 340.,
         }
     }
@@ -137,6 +142,7 @@ enum View {
     Bluetooth(Option<crate::bluetooth::Adapter>),
     Clipboard(clipboard::Clipboard),
     Lockin,
+    Windows(windows::Windows),
 }
 
 struct PanelWindow {
@@ -237,6 +243,7 @@ impl PanelWindow {
                 View::Clipboard(Default::default())
             }
             Panel::Lockin => View::Lockin,
+            Panel::Windows => View::Windows(windows::Windows::load()),
             Panel::Tray => {
                 cx.observe_global::<crate::tray::Menu>(|_, cx| cx.notify())
                     .detach();
@@ -263,6 +270,7 @@ impl PanelWindow {
             View::Bluetooth(adapter) => bluetooth::view(adapter, cx),
             View::Clipboard(history) => history.view(cx),
             View::Lockin => lockin::view(cx),
+            View::Windows(windows) => windows.view(cx),
         }
     }
 
@@ -274,6 +282,9 @@ impl PanelWindow {
             cx.notify();
         } else if let View::Clipboard(history) = &mut self.view {
             history.key(event, window, cx);
+            cx.notify();
+        } else if let View::Windows(windows) = &mut self.view {
+            windows.key(event, window);
             cx.notify();
         }
     }
@@ -290,9 +301,22 @@ impl PanelWindow {
             View::Apps(apps) => apps.move_by(if y > 0. { -1 } else { 1 }),
             View::Volume(volume) => volume.step(if y > 0. { 5 } else { -5 }, cx),
             View::Clipboard(history) => history.move_by(if y > 0. { -1 } else { 1 }, cx),
+            View::Windows(windows) => windows.step(if y > 0. { -1 } else { 1 }),
             _ => return,
         }
         cx.notify();
+    }
+
+    /// Letting go of Super picks the window in the switcher.
+    fn modifiers(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if let View::Windows(windows) = &mut self.view {
+            windows.modifiers(event.modifiers, window);
+        }
     }
 
     /// A slider drag carries on even when the pointer strays off the slider.
@@ -331,6 +355,7 @@ impl Render for PanelWindow {
             .text_color(rgba(theme::foreground()))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_modifiers_changed(cx.listener(Self::modifiers))
             .on_scroll(cx.listener(Self::scroll))
             .on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(
@@ -404,8 +429,17 @@ pub fn show(request: Request, cx: &mut App) {
     }
     if let Some(window) = open.window {
         // This fails if the window has already closed itself.
-        let done = window.update(cx, |shown, window, _| {
+        let done = window.update(cx, |shown, window, cx| {
             let same = shown.panel == request.panel;
+            // Asking for the switcher again steps to the next window.
+            if same
+                && request.toggle
+                && let View::Windows(windows) = &mut shown.view
+            {
+                windows.step(1);
+                cx.notify();
+                return true;
+            }
             if same && !request.toggle {
                 return true;
             }
