@@ -36,6 +36,7 @@ pub fn receive(listener: &UnixListener) -> Option<Request> {
         panel: match bytes[0] {
             1 => Panel::System,
             2 => Panel::Power,
+            3 => Panel::History,
             _ => Panel::Apps,
         },
         toggle: bytes[1] == 1,

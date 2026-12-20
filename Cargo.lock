@@ -1080,10 +1080,13 @@ name = "driftshell"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "chrono",
  "gpui",
  "gpui_platform",
+ "serde",
  "serde_json",
+ "zbus 5.19.0",
 ]
 
 [[package]]

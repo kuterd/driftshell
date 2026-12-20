@@ -17,7 +17,7 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::{
-    launcher,
+    launcher, notify,
     status::{self, Network, Status},
 };
 
@@ -87,6 +87,7 @@ fn icon(glyph: &'static str) -> Div {
 enum Menu {
     Apps,
     SystemInfo,
+    History,
 }
 
 impl Menu {
@@ -95,6 +96,7 @@ impl Menu {
             panel: match self {
                 Menu::Apps => launcher::Panel::Apps,
                 Menu::SystemInfo => launcher::Panel::System,
+                Menu::History => launcher::Panel::History,
             },
             toggle: false,
         };
@@ -290,7 +292,21 @@ impl Render for Bar {
             .child(self.network())
             .children(self.volume())
             .children(self.battery())
-            .child(pill(LAVENDER).child(self.status.clock.clone()));
+            .child(
+                button("clock", LAVENDER)
+                    .on_click(cx.listener(|bar, _, _, cx| {
+                        bar.pending_menu = None;
+                        let request = launcher::Request {
+                            panel: launcher::Panel::History,
+                            toggle: true,
+                        };
+                        launcher::show(request, cx);
+                    }))
+                    .on_hover(cx.listener(|bar, hovered: &bool, _, cx| {
+                        bar.hover_menu(Menu::History, *hovered, cx)
+                    }))
+                    .child(self.status.clock.clone()),
+            );
 
         // Nothing in the middle: on the Mac's own display that is where the notch is.
         div()
@@ -310,6 +326,7 @@ impl Render for Bar {
 pub fn start() {
     application().run(|cx: &mut App| {
         launcher::serve(cx);
+        notify::serve(cx);
         // One bar on every display, like Waybar.
         for display in cx.displays() {
             let width = display.bounds().size.width - px(2. * SIDE_MARGIN);

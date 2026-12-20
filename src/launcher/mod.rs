@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::ipc;
+use crate::{ipc, notify};
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton, ScrollDelta,
     ScrollEvent, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
@@ -36,6 +36,7 @@ enum View {
     },
     System(sysinfo::Info),
     Power(power::Power),
+    History,
 }
 
 struct Launcher {
@@ -108,6 +109,10 @@ impl Launcher {
             })
             .detach();
             View::Power(Default::default())
+        } else if panel == Panel::History {
+            cx.observe_global::<notify::Center>(|_, cx| cx.notify())
+                .detach();
+            View::History
         } else {
             View::Apps {
                 apps: apps::load(),
@@ -136,6 +141,7 @@ impl Launcher {
             View::Apps { .. } => Panel::Apps,
             View::System(_) => Panel::System,
             View::Power(_) => Panel::Power,
+            View::History => Panel::History,
         }
     }
 
@@ -305,6 +311,73 @@ impl Launcher {
     }
 }
 
+impl Launcher {
+    fn history(&self, cx: &mut Context<Self>) -> Div {
+        let notes = &cx.global::<notify::Center>().history;
+        let rows: Vec<Div> = notes
+            .iter()
+            .map(|note| {
+                let heading = div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(8.))
+                    .text_color(rgba(if note.urgency == 2 { 0xf38ba8ff } else { MUTED }))
+                    .child(div().truncate().child(note.app.clone()))
+                    .child(note.time.clone());
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap(px(2.))
+                    .mb(px(6.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(10.))
+                    .bg(rgba(0xffffff0a))
+                    .child(heading)
+                    .child(div().font_weight(FontWeight::EXTRA_BOLD).child(note.summary.clone()))
+                    .when(!note.body.is_empty(), |d| {
+                        d.child(div().line_clamp(3).child(note.body.clone()))
+                    })
+            })
+            .collect();
+        let clear = div()
+            .id("clear")
+            .px(px(10.))
+            .py(px(2.))
+            .rounded_full()
+            .cursor_pointer()
+            .bg(rgba(TRACK))
+            .hover(|style| style.bg(rgba(BLUE)).text_color(rgba(DARK)))
+            .on_click(|_, _, cx| notify::clear(cx))
+            .child("Clear");
+        let empty = rows.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .px(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .pb(px(6.))
+                    .child("Notifications")
+                    .when(!empty, |d| d.child(clear)),
+            )
+            .when(empty, |d| d.child(div().text_color(rgba(MUTED)).child("Nothing yet")))
+            .child(
+                div()
+                    .id("history")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(420.))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+    }
+}
+
 impl Render for Launcher {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Width, and the gap to the right edge for the panels on that side.
@@ -313,14 +386,15 @@ impl Render for Launcher {
             View::System(info) => (self.system(info), 340., Some(10.)),
             // Ends under the battery button, just left of the clock.
             View::Power(info) => (self.power(info), 260., Some(176.)),
+            View::History => (self.history(cx), 340., Some(10.)),
         };
         let panel = div()
             .w(px(width))
             .px(px(10.))
             .py(px(10.))
             .rounded(px(14.))
-            .border_2()
-            .border_color(rgba(BLUE))
+            .border_1()
+            .border_color(rgba(0xffffff1f))
             .bg(rgba(PANEL))
             // Clicks inside the panel must not reach the backdrop.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -383,7 +457,12 @@ fn open_window(panel: Panel, cx: &mut App) -> Task<anyhow::Result<WindowHandle<L
                 namespace: "launcher".to_string(),
                 layer: Layer::Overlay,
                 anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                // The history opens on hover, so it must not take over typing.
+                keyboard_interactivity: if panel == Panel::History {
+                    KeyboardInteractivity::None
+                } else {
+                    KeyboardInteractivity::Exclusive
+                },
                 ..Default::default()
             }),
             ..Default::default()
@@ -397,6 +476,7 @@ pub enum Panel {
     Apps,
     System,
     Power,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -434,6 +514,10 @@ pub fn show(request: Request, cx: &mut App) {
         if matches!(done, Ok(true)) {
             return;
         }
+    }
+    // The history shows everything the popups do, in the same corner.
+    if request.panel == Panel::History {
+        notify::dismiss_popups(cx);
     }
     cx.global_mut::<State>().opening = true;
     let opening = open_window(request.panel, cx);
