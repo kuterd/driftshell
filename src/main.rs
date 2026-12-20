@@ -4,6 +4,7 @@
 
 mod bar;
 mod config;
+mod custom;
 mod ipc;
 mod notify;
 mod panel;

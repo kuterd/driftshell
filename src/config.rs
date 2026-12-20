@@ -42,6 +42,119 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
+/// A color for part of the bar: written out, or named after one of the theme's.
+#[derive(Clone, Copy, Debug)]
+pub enum Tint {
+    Fixed(Color),
+    Theme(fn(&Colors) -> Color),
+}
+
+impl Tint {
+    fn parse(text: &str) -> Option<Tint> {
+        if text.starts_with('#') {
+            return Color::parse(text).map(Tint::Fixed);
+        }
+        macro_rules! named {
+            ($($name:ident)*) => {
+                match text {
+                    $(stringify!($name) => Some(Tint::Theme(|colors| colors.$name)),)*
+                    _ => None,
+                }
+            };
+        }
+        named! {
+            foreground subtext muted accent red peach yellow green teal mauve lavender
+        }
+    }
+
+    /// The color as 0xRRGGBBAA.
+    pub fn rgba(self) -> u32 {
+        match self {
+            Tint::Fixed(color) => color.0,
+            Tint::Theme(pick) => pick(&get().colors).0,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Tint {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Tint::parse(&text)
+            .ok_or_else(|| D::Error::custom(format!("\"{text}\" is not #rrggbb or a theme color")))
+    }
+}
+
+/// How one of the bar's own items looks, or whether it is there at all.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Item {
+    pub show: bool,
+    /// A glyph to use instead of the usual one.
+    pub icon: Option<String>,
+    pub color: Option<Tint>,
+    /// Text of the apps button.
+    pub label: Option<String>,
+}
+
+impl Default for Item {
+    fn default() -> Self {
+        Item {
+            show: true,
+            icon: None,
+            color: None,
+            label: None,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Items {
+    pub apps: Item,
+    pub terminal: Item,
+    pub workspaces: Item,
+    pub title: Item,
+    pub tray: Item,
+    pub system: Item,
+    pub network: Item,
+    pub volume: Item,
+    pub battery: Item,
+    pub clock: Item,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    #[default]
+    Right,
+}
+
+/// A button of the user's own.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Button {
+    /// Fixed text.
+    pub text: Option<String>,
+    /// A shell command whose first line of output is shown.
+    pub command: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<Tint>,
+    pub on_click: Option<String>,
+    pub on_right_click: Option<String>,
+    pub on_scroll_up: Option<String>,
+    pub on_scroll_down: Option<String>,
+    /// Seconds between runs of `command`.
+    #[serde(default = "default_interval")]
+    pub interval: u64,
+    #[serde(default)]
+    pub side: Side,
+}
+
+fn default_interval() -> u64 {
+    5
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Colors {
@@ -149,6 +262,10 @@ pub struct Config {
     pub bar: Bar,
     #[serde(default)]
     pub battery: Battery,
+    #[serde(default)]
+    pub items: Items,
+    #[serde(default, rename = "button")]
+    pub buttons: Vec<Button>,
 }
 
 fn default_font() -> String {
@@ -376,11 +493,22 @@ mod tests {
     }
 
     #[test]
+    fn items_and_buttons_are_read() {
+        let user = "[items.clock]\nshow = false\n[[button]]\ntext = \"hi\"\ncolor = \"teal\"";
+        let config = shell(user, |_| None).unwrap();
+        assert!(!config.items.clock.show && config.items.apps.show);
+        assert_eq!(config.buttons.len(), 1);
+        assert_eq!(config.buttons[0].interval, 5);
+    }
+
+    #[test]
     fn mistakes_are_reported() {
         for user in [
             "theme = \"nope\"",
             "[colors]\naccent = \"blue\"",
             "[bar]\ntypo = 1",
+            "[items.clok]\nshow = false",
+            "[[button]]\ncolor = \"blue\"",
         ] {
             assert!(shell(user, |_| None).is_err(), "{user}");
         }

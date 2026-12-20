@@ -19,3 +19,46 @@ theme = "mocha"
 [battery]
 # low = 30               # warn, and turn the bar's figure orange
 # critical = 15
+
+# The bar's own items. Each takes:
+#   show = false        hide it
+#   icon = "\uf11c"     another Font Awesome glyph (in place of all its states)
+#   color = "peach"     "#rrggbb", or one of the theme's: foreground, subtext,
+#                       muted, accent, red, peach, yellow, green, teal, mauve,
+#                       lavender
+# Warnings keep their own colors: a critical battery, muted volume.
+
+[items.apps]           # no icon, text "Apps", filled with accent
+# label = "Apps"
+
+[items.terminal]       # icon \uf120, green
+
+[items.workspaces]     # numbers; color is the active one's fill (accent)
+
+[items.title]          # window title, subtext
+
+[items.tray]           # app icons; only show applies
+
+[items.system]         # icon \uf2db (chip), mauve
+
+[items.network]        # icons \uf796 wired, \uf1eb Wi-Fi, \uf127 offline; teal
+
+[items.volume]         # icons \uf026 \uf027 \uf028 by level, \uf6a9 muted; yellow
+
+[items.battery]        # icons \uf244 to \uf240 by charge, \uf0e7 charging; green
+
+[items.clock]          # no icon, lavender
+
+# Your own buttons: repeat [[button]] for each. All lines are optional.
+#
+# [[button]]
+# icon = "\uf11c"                     # keyboard
+# command = "hyprctl devices | awk -F': ' '/active keymap/ {k=$2} /main: yes/ {print k}'"
+# on_click = "hyprctl switchxkblayout all next"   # needs two layouts in Hyprland
+# interval = 2                         # seconds between runs of command
+# color = "teal"
+# side = "right"                       # or "left"
+# text = "fixed text"
+# on_right_click = "..."
+# on_scroll_up = "..."
+# on_scroll_down = "..."

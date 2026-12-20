@@ -9,14 +9,16 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Size,
-    Stateful, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    canvas, div, img, layer_shell::*, point, prelude::*, px, rgba,
+    App, Bounds, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    ScrollDelta, ScrollEvent, Size, Stateful, Task, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions, canvas, div, img, layer_shell::*, point, prelude::*,
+    px, rgba,
 };
 use gpui_platform::application;
 
 use crate::{
-    config, notify,
+    config::{self, Side},
+    custom, notify,
     panel::{self, Level, Panel, Request},
     status::{self, Network, Status},
     sys,
@@ -45,11 +47,25 @@ fn button(id: &'static str, color: u32) -> Stateful<Div> {
         .hover(|style| style.bg(rgba(theme::surface())))
 }
 
-fn icon(glyph: &'static str) -> Div {
+fn icon(glyph: impl IntoElement) -> Div {
     div()
         .font_family(theme::ICON_FONT)
         .font_weight(FontWeight::BLACK)
         .child(glyph)
+}
+
+/// The glyph to draw: the user's choice, or the usual one.
+fn glyph(item: &'static config::Item, usual: &'static str) -> Div {
+    icon(item.icon.as_deref().unwrap_or(usual))
+}
+
+/// The color to draw with: the user's choice, or the usual one.
+fn tint(item: &config::Item, usual: u32) -> u32 {
+    item.color.map_or(usual, config::Tint::rgba)
+}
+
+fn items() -> &'static config::Items {
+    &config::get().items
 }
 
 fn request(panel: Panel, toggle: bool, cx: &mut App) {
@@ -60,6 +76,21 @@ struct Bar {
     status: Status,
     /// Replacing or dropping this cancels a panel that is waiting to open.
     pending_panel: Option<Task<()>>,
+    /// What the commands of the user's buttons last printed.
+    outputs: Vec<String>,
+    /// When a scroll last ran something.
+    scrolled: Instant,
+}
+
+impl custom::Shows for Bar {
+    fn set_output(&mut self, index: usize, text: String, cx: &mut Context<Self>) {
+        if let Some(output) = self.outputs.get_mut(index)
+            && *output != text
+        {
+            *output = text;
+            cx.notify();
+        }
+    }
 }
 
 impl Bar {
@@ -100,7 +131,14 @@ impl Bar {
 
         cx.observe_global::<Tray>(|_, cx| cx.notify()).detach();
 
+        let buttons = &config::get().buttons;
+        for (index, button) in buttons.iter().enumerate() {
+            custom::poll(index, button, cx);
+        }
+
         Bar {
+            outputs: vec![String::new(); buttons.len()],
+            scrolled: Instant::now(),
             status: Status::default(),
             pending_panel: None,
         }
@@ -162,7 +200,8 @@ impl Bar {
                     .rounded_full()
                     .cursor_pointer()
                     .when(id == active, |d| {
-                        d.bg(rgba(theme::accent())).text_color(rgba(theme::dark()))
+                        let fill = tint(&items().workspaces, theme::accent());
+                        d.bg(rgba(fill)).text_color(rgba(theme::dark()))
                     })
                     .when(id != active, |d| {
                         d.hover(|style| style.bg(rgba(theme::surface())))
@@ -176,12 +215,15 @@ impl Bar {
     }
 
     fn network(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (glyph, label, color) = match self.status.network {
+        let (usual, label, color) = match self.status.network {
             Network::Ethernet => ("\u{f796}", "online", theme::teal()),
             Network::Wifi => ("\u{f1eb}", "online", theme::teal()),
             Network::Offline => ("\u{f127}", "offline", theme::red()),
         };
-        let content = button("network", color).child(icon(glyph)).child(label);
+        let item = &items().network;
+        let content = button("network", tint(item, color))
+            .child(glyph(item, usual))
+            .child(label);
         self.opens(content, Panel::Network, cx)
     }
 
@@ -253,21 +295,92 @@ impl Bar {
         let (label, color) = if muted {
             ("muted".to_string(), theme::muted())
         } else {
-            (format!("{percent}%"), theme::yellow())
+            (
+                format!("{percent}%"),
+                tint(&items().volume, theme::yellow()),
+            )
         };
         let content = button("volume", color)
             .on_click(|_, _, _| {
                 let args = ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
                 sys::spawn("wpctl", args.map(String::from).to_vec());
             })
-            .child(icon(panel::volume_glyph(percent, muted)))
+            .child(glyph(&items().volume, panel::volume_glyph(percent, muted)))
             .child(label);
         Some(self.opens(content, Panel::Volume, cx))
     }
 
+    /// The user's own buttons for one side of the bar.
+    fn custom(&self, side: Side, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        config::get()
+            .buttons
+            .iter()
+            .enumerate()
+            .filter(|(_, button)| button.side == side)
+            .filter_map(|(index, own)| {
+                let output = self.outputs.get(index).filter(|text| !text.is_empty());
+                // Nothing to show yet, or the command printed nothing.
+                if own.icon.is_none() && own.text.is_none() && output.is_none() {
+                    return None;
+                }
+                let color = own.color.map_or(theme::foreground(), config::Tint::rgba);
+                let content = pill(color)
+                    .id(("custom", index))
+                    .when_some(own.icon.as_deref(), |d, glyph| d.child(icon(glyph)))
+                    .when_some(own.text.as_deref(), |d, text| d.child(text))
+                    .when_some(output, |d, text| d.child(text.clone()));
+                let clickable = own.on_click.is_some()
+                    || own.on_right_click.is_some()
+                    || own.on_scroll_up.is_some()
+                    || own.on_scroll_down.is_some();
+                if !clickable {
+                    return Some(content);
+                }
+                Some(
+                    content
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgba(theme::surface())))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if let Some(action) = &own.on_click {
+                                custom::act(index, own, action, cx);
+                            }
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _, _, cx| {
+                                if let Some(action) = &own.on_right_click {
+                                    custom::act(index, own, action, cx);
+                                }
+                            }),
+                        )
+                        .on_scroll(cx.listener(move |bar, event: &ScrollEvent, _, cx| {
+                            let y = match event.delta {
+                                ScrollDelta::Lines(lines) => lines.y,
+                                ScrollDelta::Pixels(pixels) => f32::from(pixels.y),
+                            };
+                            let action = if y > 0. {
+                                &own.on_scroll_up
+                            } else {
+                                &own.on_scroll_down
+                            };
+                            // A touchpad sends a stream of events; act on a few.
+                            let soon = bar.scrolled.elapsed() < Duration::from_millis(120);
+                            if let Some(action) = action
+                                && y != 0.
+                                && !soon
+                            {
+                                bar.scrolled = Instant::now();
+                                custom::act(index, own, action, cx);
+                            }
+                        })),
+                )
+            })
+            .collect()
+    }
+
     fn battery(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (percent, charging) = self.status.battery?;
-        let glyph = if charging {
+        let usual = if charging {
             "\u{f0e7}"
         } else {
             match percent {
@@ -283,14 +396,14 @@ impl Bar {
         let color = match percent {
             _ if critical => theme::dark(),
             p if p <= limits.low && !charging => theme::peach(),
-            _ => theme::green(),
+            _ => tint(&items().battery, theme::green()),
         };
         let content = button("battery", color)
             .when(critical, |d| {
                 d.bg(rgba(theme::red()))
                     .hover(|style| style.bg(rgba(theme::red())))
             })
-            .child(icon(glyph))
+            .child(glyph(&items().battery, usual))
             .child(format!("{percent}%"));
         Some(self.opens(content, Panel::Power, cx))
     }
@@ -303,35 +416,59 @@ impl Render for Bar {
             title.push('…');
         }
 
+        let items = items();
+        let fill = tint(&items.apps, theme::accent());
         let apps = button("apps", theme::dark())
-            .bg(rgba(theme::accent()))
-            .hover(|style| style.bg(rgba(theme::accent_hover())))
+            .bg(rgba(fill))
+            // A color of the user's own stays put under the pointer.
+            .hover(|style| {
+                style.bg(rgba(
+                    items.apps.color.map_or(theme::accent_hover(), |_| fill),
+                ))
+            })
             .font_weight(FontWeight::EXTRA_BOLD)
-            .child("Apps");
-        let terminal = button("terminal", theme::green())
+            .when_some(items.apps.icon.as_deref(), |d, glyph| d.child(icon(glyph)))
+            .child(items.apps.label.as_deref().unwrap_or("Apps"));
+        let terminal = button("terminal", tint(&items.terminal, theme::green()))
             .on_click(|_, _, _| sys::spawn(&config::get().bar.terminal, vec![]))
-            .child(icon("\u{f120}"));
+            .child(glyph(&items.terminal, "\u{f120}"));
         let left = div()
             .flex()
             .gap(px(8.))
-            .child(self.opens(apps, Panel::Apps, cx))
-            .child(terminal)
-            .child(self.workspaces())
-            .when(!title.is_empty(), |d| {
-                d.child(pill(theme::subtext()).child(title))
-            });
+            .when(items.apps.show, |d| {
+                d.child(self.opens(apps, Panel::Apps, cx))
+            })
+            .when(items.terminal.show, |d| d.child(terminal))
+            .when(items.workspaces.show, |d| d.child(self.workspaces()))
+            .when(items.title.show && !title.is_empty(), |d| {
+                let color = tint(&items.title, theme::subtext());
+                d.child(
+                    pill(color)
+                        .when_some(items.title.icon.as_deref(), |d, glyph| d.child(icon(glyph)))
+                        .child(title),
+                )
+            })
+            .children(self.custom(Side::Left, cx));
 
-        let system = button("sysinfo", theme::mauve()).child(icon("\u{f2db}"));
-        let clock = button("clock", theme::lavender()).child(self.status.clock.clone());
+        let system = button("sysinfo", tint(&items.system, theme::mauve()))
+            .child(glyph(&items.system, "\u{f2db}"));
+        let clock = button("clock", tint(&items.clock, theme::lavender()))
+            .when_some(items.clock.icon.as_deref(), |d, glyph| d.child(icon(glyph)))
+            .child(self.status.clock.clone());
         let right = div()
             .flex()
             .gap(px(8.))
-            .children(self.tray(cx))
-            .child(self.opens(system, Panel::System, cx))
-            .child(self.network(cx))
-            .children(self.volume(cx))
-            .children(self.battery(cx))
-            .child(self.opens(clock, Panel::History, cx));
+            .children(self.custom(Side::Right, cx))
+            .children(self.tray(cx).filter(|_| items.tray.show))
+            .when(items.system.show, |d| {
+                d.child(self.opens(system, Panel::System, cx))
+            })
+            .when(items.network.show, |d| d.child(self.network(cx)))
+            .when(items.volume.show, |d| d.children(self.volume(cx)))
+            .when(items.battery.show, |d| d.children(self.battery(cx)))
+            .when(items.clock.show, |d| {
+                d.child(self.opens(clock, Panel::History, cx))
+            });
 
         // Nothing in the middle: on the Mac's own display that is where the notch is.
         div()
