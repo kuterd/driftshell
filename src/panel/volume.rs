@@ -129,7 +129,7 @@ impl Volume {
             .rounded(px(8.))
             .cursor_pointer()
             .hover(|style| style.bg(rgba(theme::surface())))
-            .font_family(theme::ICON_FONT)
+            .font_family(theme::icon_font())
             .text_color(rgba(if muted {
                 theme::muted()
             } else {

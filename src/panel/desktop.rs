@@ -8,6 +8,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use crate::{config, sys};
+
 pub struct App {
     id: String,
     pub name: String,
@@ -156,8 +158,10 @@ pub fn load() -> Vec<App> {
 impl App {
     pub fn launch(&self) {
         let mut command = if self.terminal {
-            let mut c = Command::new("terminator");
-            c.args(["-x", "sh", "-c", &self.exec]);
+            let terminal = sys::terminal(config::get().bar.terminal.as_deref());
+            let mut c = Command::new(&terminal);
+            c.args(sys::run_in_terminal(&terminal));
+            c.args(["sh", "-c", &self.exec]);
             c
         } else {
             let mut c = Command::new("sh");

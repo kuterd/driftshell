@@ -2,6 +2,7 @@
 //! window that covers the screen below the bar so that a click outside closes it.
 
 mod apps;
+mod bluetooth;
 mod desktop;
 mod history;
 mod network;
@@ -40,10 +41,11 @@ pub enum Panel {
     Network,
     Volume,
     Tray,
+    Bluetooth,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 7] = [
+    pub const ALL: [Panel; 8] = [
         Panel::Apps,
         Panel::System,
         Panel::Power,
@@ -51,6 +53,7 @@ impl Panel {
         Panel::Network,
         Panel::Volume,
         Panel::Tray,
+        Panel::Bluetooth,
     ];
 
     /// The argument to `driftshell launcher` that asks for this panel.
@@ -63,6 +66,7 @@ impl Panel {
             Panel::Network => "--network",
             Panel::Volume => "--volume",
             Panel::Tray => "--tray",
+            Panel::Bluetooth => "--bluetooth",
         }
     }
 
@@ -72,7 +76,10 @@ impl Panel {
 
     /// Whether clicking the button of an open panel closes it.
     pub fn click_closes(self) -> bool {
-        matches!(self, Panel::Power | Panel::History | Panel::Network)
+        matches!(
+            self,
+            Panel::Power | Panel::History | Panel::Network | Panel::Bluetooth
+        )
     }
 
     /// Panels that open on hover and need no typing must leave the keyboard be.
@@ -85,7 +92,7 @@ impl Panel {
             Panel::Tray => 240.,
             Panel::Power => 260.,
             Panel::Volume => 280.,
-            Panel::Apps => 320.,
+            Panel::Apps | Panel::Bluetooth => 320.,
             Panel::System | Panel::History | Panel::Network => 340.,
         }
     }
@@ -106,6 +113,7 @@ enum View {
     Network(network::Info),
     Volume(volume::Volume),
     Tray,
+    Bluetooth(Option<crate::bluetooth::Adapter>),
 }
 
 struct PanelWindow {
@@ -195,6 +203,11 @@ impl PanelWindow {
                 .detach();
                 View::Volume(volume::Volume::new())
             }
+            Panel::Bluetooth => {
+                let read = |_: &mut ()| crate::bluetooth::read();
+                poll(cx, now, second * 2, (), read, View::Bluetooth);
+                View::Bluetooth(crate::bluetooth::read())
+            }
             Panel::Tray => {
                 cx.observe_global::<crate::tray::Menu>(|_, cx| cx.notify())
                     .detach();
@@ -218,6 +231,7 @@ impl PanelWindow {
             View::Network(info) => network::view(info),
             View::Volume(volume) => volume.view(cx),
             View::Tray => tray::view(cx),
+            View::Bluetooth(adapter) => bluetooth::view(adapter, cx),
         }
     }
 

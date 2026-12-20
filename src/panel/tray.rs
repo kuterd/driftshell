@@ -49,7 +49,7 @@ pub fn view(cx: &mut Context<PanelWindow>) -> Div {
                 })
                 .child(entry.label.clone())
                 .when(entry.ticked, |row| {
-                    row.child(div().font_family(theme::ICON_FONT).child("\u{f00c}"))
+                    row.child(div().font_family(theme::icon_font()).child("\u{f00c}"))
                 })
                 .into_any_element()
         })

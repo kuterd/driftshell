@@ -10,7 +10,7 @@ use std::{
     thread,
 };
 
-use crate::{supervisor::event_socket, sys};
+use crate::{bluetooth, supervisor::event_socket, sys};
 
 #[derive(Default, Clone, PartialEq)]
 pub struct Status {
@@ -23,6 +23,8 @@ pub struct Status {
     /// (percent, charging)
     pub battery: Option<(u32, bool)>,
     pub clock: String,
+    /// Whether it is on, and how many devices are connected.
+    pub bluetooth: Option<(bool, usize)>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -90,6 +92,8 @@ pub fn read() -> Status {
             .to_string(),
         network: network(),
         volume: sys::volume(),
+        bluetooth: bluetooth::read()
+            .map(|a| (a.powered, a.devices.iter().filter(|d| d.connected).count())),
         battery: sys::battery().map(|b| (b.percent, b.charging())),
         clock: chrono::Local::now()
             .format("%a %e %b  ·  %H:%M")

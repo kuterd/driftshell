@@ -1,6 +1,6 @@
 //! Small helpers for asking the system things.
 
-use std::{fs, process::Command, thread};
+use std::{env, fs, process::Command, thread};
 
 use serde_json::Value;
 
@@ -65,4 +65,43 @@ pub fn volume() -> Option<(u32, bool)> {
     let out = output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
     let level: f32 = out.split_whitespace().nth(1)?.parse().ok()?;
     Some(((level * 100.0).round() as u32, out.contains("MUTED")))
+}
+
+/// Whether a program of this name is on the PATH.
+fn installed(program: &str) -> bool {
+    env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// The terminal to use: the configured one, else `$TERMINAL`, else whichever
+/// common one is installed.
+pub fn terminal(configured: Option<&str>) -> String {
+    const KNOWN: [&str; 10] = [
+        "xdg-terminal-exec",
+        "kitty",
+        "alacritty",
+        "foot",
+        "ghostty",
+        "wezterm",
+        "konsole",
+        "gnome-terminal",
+        "terminator",
+        "xterm",
+    ];
+    configured
+        .map(String::from)
+        .or_else(|| env::var("TERMINAL").ok().filter(|t| !t.is_empty()))
+        .or_else(|| KNOWN.iter().find(|t| installed(t)).map(|t| t.to_string()))
+        .unwrap_or_else(|| "xterm".into())
+}
+
+/// What goes between a terminal and the command it should run.
+pub fn run_in_terminal(terminal: &str) -> &'static [&'static str] {
+    match terminal.rsplit('/').next().unwrap_or(terminal) {
+        "xdg-terminal-exec" => &[],
+        "terminator" => &["-x"],
+        "gnome-terminal" => &["--"],
+        "wezterm" => &["start", "--"],
+        _ => &["-e"],
+    }
 }

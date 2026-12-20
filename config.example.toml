@@ -13,7 +13,7 @@ theme = "mocha"
 # accent = "#f5c2e7"
 
 [bar]
-# terminal = "terminator"
+# terminal = "kitty"     # left out: $TERMINAL, or the first one found installed
 # hover_delay_ms = 250
 
 [battery]
@@ -40,6 +40,8 @@ theme = "mocha"
 [items.tray]           # app icons; only show applies
 
 [items.system]         # icon \uf2db (chip), mauve
+
+[items.bluetooth]      # Bluetooth logo, accent; hidden without an adapter
 
 [items.network]        # icons \uf796 wired, \uf1eb Wi-Fi, \uf127 offline; teal
 

@@ -49,7 +49,7 @@ fn button(id: &'static str, color: u32) -> Stateful<Div> {
 
 fn icon(glyph: impl IntoElement) -> Div {
     div()
-        .font_family(theme::ICON_FONT)
+        .font_family(theme::icon_font())
         .font_weight(FontWeight::BLACK)
         .child(glyph)
 }
@@ -70,6 +70,17 @@ fn items() -> &'static config::Items {
 
 fn request(panel: Panel, toggle: bool, cx: &mut App) {
     panel::show(Request { panel, toggle }, cx);
+}
+
+/// Hyprland takes Lua when it is configured in Lua, and its older words if not.
+fn focus_workspace(id: i64) {
+    std::thread::spawn(move || {
+        let lua = format!("hl.dsp.focus({{ workspace = {id} }})");
+        let said = sys::output("hyprctl", &["dispatch", &lua]);
+        if said.is_none_or(|said| said.trim() != "ok") {
+            sys::output("hyprctl", &["dispatch", "workspace", &id.to_string()]);
+        }
+    });
 }
 
 struct Bar {
@@ -206,10 +217,7 @@ impl Bar {
                     .when(id != active, |d| {
                         d.hover(|style| style.bg(rgba(theme::surface())))
                     })
-                    .on_click(move |_, _, _| {
-                        let lua = format!("hl.dsp.focus({{ workspace = {id} }})");
-                        sys::spawn("hyprctl", vec!["dispatch".into(), lua]);
-                    })
+                    .on_click(move |_, _, _| focus_workspace(id))
                     .child(id.to_string())
             }))
     }
@@ -288,6 +296,24 @@ impl Bar {
         let bar = f32::from(window.viewport_size().width);
         panel::record_button(Panel::Tray, f32::from(x), bar, cx);
         tray::open_menu(item, |cx| request(Panel::Tray, false, cx), cx);
+    }
+
+    fn bluetooth(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let (powered, connected) = self.status.bluetooth?;
+        let item = &items().bluetooth;
+        let color = if powered {
+            tint(item, theme::accent())
+        } else {
+            theme::muted()
+        };
+        let symbol = match item.icon.as_deref() {
+            Some(chosen) => icon(chosen),
+            None => div().font_family(theme::brand_font()).child("\u{f294}"),
+        };
+        let content = button("bluetooth", color)
+            .child(symbol)
+            .when(connected > 0, |d| d.child(connected.to_string()));
+        Some(self.opens(content, Panel::Bluetooth, cx))
     }
 
     fn volume(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -430,7 +456,10 @@ impl Render for Bar {
             .when_some(items.apps.icon.as_deref(), |d, glyph| d.child(icon(glyph)))
             .child(items.apps.label.as_deref().unwrap_or("Apps"));
         let terminal = button("terminal", tint(&items.terminal, theme::green()))
-            .on_click(|_, _, _| sys::spawn(&config::get().bar.terminal, vec![]))
+            .on_click(|_, _, _| {
+                let configured = config::get().bar.terminal.as_deref();
+                sys::spawn(&sys::terminal(configured), vec![]);
+            })
             .child(glyph(&items.terminal, "\u{f120}"));
         let left = div()
             .flex()
@@ -463,6 +492,7 @@ impl Render for Bar {
             .when(items.system.show, |d| {
                 d.child(self.opens(system, Panel::System, cx))
             })
+            .when(items.bluetooth.show, |d| d.children(self.bluetooth(cx)))
             .when(items.network.show, |d| d.child(self.network(cx)))
             .when(items.volume.show, |d| d.children(self.volume(cx)))
             .when(items.battery.show, |d| d.children(self.battery(cx)))
@@ -487,6 +517,7 @@ impl Render for Bar {
 
 pub fn start() {
     application().run(|cx: &mut App| {
+        theme::find_icon_fonts(&cx.text_system().all_font_names());
         panel::serve(cx);
         notify::serve(cx);
         tray::serve(cx);

@@ -112,6 +112,7 @@ impl Default for Item {
 pub struct Items {
     pub apps: Item,
     pub terminal: Item,
+    pub bluetooth: Item,
     pub workspaces: Item,
     pub title: Item,
     pub tray: Item,
@@ -183,14 +184,15 @@ pub struct Colors {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bar {
-    pub terminal: String,
+    /// Left out, the first terminal found installed.
+    pub terminal: Option<String>,
     pub hover_delay_ms: u64,
 }
 
 impl Default for Bar {
     fn default() -> Self {
         Bar {
-            terminal: "terminator".into(),
+            terminal: None,
             hover_delay_ms: 250,
         }
     }
