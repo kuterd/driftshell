@@ -90,8 +90,7 @@ where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
     if let Some(connection) = &cx.global::<Center>().connection {
-        let result =
-            connection.emit_signal(None::<&str>, server::PATH, server::NAME, name, body);
+        let result = connection.emit_signal(None::<&str>, server::PATH, server::NAME, name, body);
         if let Err(error) = result {
             eprintln!("driftshell: {name}: {error}");
         }
@@ -138,7 +137,11 @@ fn show(incoming: Incoming, cx: &mut App) {
                 .timer(Duration::from_millis(timeout as u64))
                 .await;
             cx.update(|cx| {
-                let current = cx.global::<Center>().popups.iter().any(|p| p.serial == serial);
+                let current = cx
+                    .global::<Center>()
+                    .popups
+                    .iter()
+                    .any(|p| p.serial == serial);
                 if current {
                     close(id, EXPIRED, cx);
                 }
@@ -174,7 +177,12 @@ fn activate(id: u32, cx: &mut App) {
 
 /// Takes every popup off the screen, keeping the history.
 pub fn dismiss_popups(cx: &mut App) {
-    let shown: Vec<u32> = cx.global::<Center>().popups.iter().map(|p| p.note.id).collect();
+    let shown: Vec<u32> = cx
+        .global::<Center>()
+        .popups
+        .iter()
+        .map(|p| p.note.id)
+        .collect();
     for id in shown {
         close(id, DISMISSED, cx);
     }

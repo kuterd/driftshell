@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use crate::launcher::{Panel, Request};
+use crate::panel::{Panel, Request};
 
 pub fn path(extension: &str) -> String {
     let runtime = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
@@ -33,13 +33,7 @@ pub fn receive(listener: &UnixListener) -> Option<Request> {
     let mut bytes = [0; 2];
     stream.read_exact(&mut bytes).ok()?;
     Some(Request {
-        panel: match bytes[0] {
-            1 => Panel::System,
-            2 => Panel::Power,
-            3 => Panel::History,
-            4 => Panel::Network,
-            _ => Panel::Apps,
-        },
+        panel: *Panel::ALL.get(usize::from(bytes[0]))?,
         toggle: bytes[1] == 1,
     })
 }

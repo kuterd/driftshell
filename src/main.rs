@@ -1,31 +1,26 @@
-//! driftshell: the bar, app launcher and notifications, running as one process.
-//! `driftshell` starts it; `driftshell launcher [--sysinfo | --power | --history | --network]` opens or closes the
-//! launcher in the one that is running.
+//! driftshell: the bar, its panels and notifications, running as one process.
+//! `driftshell` starts it. `driftshell launcher [--sysinfo | --power |
+//! --history | --network]` opens or closes a panel of the one that is running.
 
 mod bar;
 mod ipc;
-mod launcher;
 mod notify;
+mod panel;
 mod status;
 mod supervisor;
+mod sys;
+mod theme;
 
 use std::{env, fs::File};
+
+use panel::{Panel, Request};
 
 fn main() {
     let has = |arg: &str| env::args().any(|a| a == arg);
     if has("launcher") {
-        let request = launcher::Request {
-            panel: if has("--sysinfo") {
-                launcher::Panel::System
-            } else if has("--power") {
-                launcher::Panel::Power
-            } else if has("--network") {
-                launcher::Panel::Network
-            } else if has("--history") {
-                launcher::Panel::History
-            } else {
-                launcher::Panel::Apps
-            },
+        let panel = Panel::ALL.into_iter().find(|p| has(p.flag()));
+        let request = Request {
+            panel: panel.unwrap_or(Panel::Apps),
             toggle: true,
         };
         if let Err(error) = ipc::send(request) {

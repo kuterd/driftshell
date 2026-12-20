@@ -1,59 +1,30 @@
 //! The bar along the top of each display.
 
 use std::{
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    App, Bounds, Context, Div, FontWeight, Size, Stateful, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, layer_shell::*, point, prelude::*, px, rgba,
+    App, Bounds, Context, Div, FontWeight, Size, Stateful, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    layer_shell::*, point, prelude::*, px, rgba,
 };
 use gpui_platform::application;
 
 use crate::{
-    launcher, notify,
+    notify,
+    panel::{self, Panel, Request},
     status::{self, Network, Status},
+    sys,
+    theme::{self, BAR_HEIGHT, BAR_TOP, SCREEN_MARGIN},
 };
 
-const HEIGHT: f32 = 34.;
-const SIDE_MARGIN: f32 = 10.;
-/// How long the pointer must rest on a button before its menu opens.
+/// How long the pointer must rest on a button before its panel opens.
 const HOVER_DELAY: Duration = Duration::from_millis(250);
-const ICON_FONT: &str = "Font Awesome 7 Free";
-
-// Colors from the Waybar style, as 0xRRGGBBAA.
-const PILL: u32 = 0x181825e6;
-const BORDER: u32 = 0xffffff14;
-const HOVER: u32 = 0x313244ff;
-const TEXT: u32 = 0xcdd6f4ff;
-const DIM: u32 = 0x7f849cff;
-const MUTED: u32 = 0x6c7086ff;
-const SUBTEXT: u32 = 0xa6adc8ff;
-const BLUE: u32 = 0x89b4faff;
-const BLUE_HOVER: u32 = 0xb4d0fbff;
-const DARK: u32 = 0x11111bff;
-const GREEN: u32 = 0xa6e3a1ff;
-const MAUVE: u32 = 0xcba6f7ff;
-const TEAL: u32 = 0x94e2d5ff;
-const YELLOW: u32 = 0xf9e2afff;
-const PEACH: u32 = 0xfab387ff;
-const RED: u32 = 0xf38ba8ff;
-const LAVENDER: u32 = 0xb4befeff;
-
-/// Runs a command without blocking the UI, and reaps it when it exits.
-fn run(program: &'static str, args: Vec<String>) {
-    thread::spawn(move || {
-        if let Err(error) = Command::new(program).args(args).status() {
-            eprintln!("bar: {program}: {error}");
-        }
-    });
-}
 
 fn pill(color: u32) -> Div {
     div()
@@ -64,8 +35,8 @@ fn pill(color: u32) -> Div {
         .px(px(14.))
         .rounded_full()
         .border_1()
-        .border_color(rgba(BORDER))
-        .bg(rgba(PILL))
+        .border_color(rgba(theme::FAINT))
+        .bg(rgba(theme::PILL))
         .text_color(rgba(color))
 }
 
@@ -73,43 +44,24 @@ fn button(id: &'static str, color: u32) -> Stateful<Div> {
     pill(color)
         .id(id)
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(HOVER)))
+        .hover(|style| style.bg(rgba(theme::HOVER)))
 }
 
 fn icon(glyph: &'static str) -> Div {
     div()
-        .font_family(ICON_FONT)
+        .font_family(theme::ICON_FONT)
         .font_weight(FontWeight::BLACK)
         .child(glyph)
 }
 
-#[derive(Clone, Copy)]
-enum Menu {
-    Apps,
-    SystemInfo,
-    History,
-    Network,
-}
-
-impl Menu {
-    fn open(self, cx: &mut App) {
-        let request = launcher::Request {
-            panel: match self {
-                Menu::Apps => launcher::Panel::Apps,
-                Menu::SystemInfo => launcher::Panel::System,
-                Menu::History => launcher::Panel::History,
-                Menu::Network => launcher::Panel::Network,
-            },
-            toggle: false,
-        };
-        launcher::show(request, cx);
-    }
+fn request(panel: Panel, toggle: bool, cx: &mut App) {
+    panel::show(Request { panel, toggle }, cx);
 }
 
 struct Bar {
     status: Status,
-    /// Replacing or dropping this cancels a menu that is waiting to open.
-    pending_menu: Option<Task<()>>,
+    /// Replacing or dropping this cancels a panel that is waiting to open.
+    pending_panel: Option<Task<()>>,
 }
 
 impl Bar {
@@ -120,7 +72,10 @@ impl Bar {
                 // Refresh at once on Hyprland events, otherwise every two seconds.
                 if changed.swap(false, Ordering::Relaxed) || last.elapsed().as_secs() >= 2 {
                     last = Instant::now();
-                    let status = cx.background_executor().spawn(async { status::read() }).await;
+                    let status = cx
+                        .background_executor()
+                        .spawn(async { status::read() })
+                        .await;
                     let alive = this.update(cx, |bar, cx| {
                         if bar.status != status {
                             bar.status = status;
@@ -140,22 +95,48 @@ impl Bar {
 
         Bar {
             status: Status::default(),
-            pending_menu: None,
+            pending_panel: None,
         }
     }
 
-    fn hover_menu(&mut self, menu: Menu, hovered: bool, cx: &mut Context<Self>) {
-        self.pending_menu = hovered.then(|| {
-            cx.spawn(async move |_, cx| {
-                cx.background_executor().timer(HOVER_DELAY).await;
-                cx.update(|cx| menu.open(cx));
+    /// Makes a button open a panel: on click, and on hover if the panel allows.
+    fn opens(&self, button: Stateful<Div>, panel: Panel, cx: &mut Context<Self>) -> Stateful<Div> {
+        // Notes where the button ends up, so the panel can appear under it.
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let middle = f32::from(bounds.center().x);
+                let bar = f32::from(window.viewport_size().width);
+                panel::record_button(panel, middle, bar, cx);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
+        button
+            .relative()
+            .child(measure)
+            .on_click(cx.listener(move |bar, _, _, cx| {
+                bar.pending_panel = None;
+                request(panel, panel.click_closes(), cx);
+            }))
+            .when(panel.opens_on_hover(), |button| {
+                button.on_hover(cx.listener(move |bar, hovered: &bool, _, cx| {
+                    bar.pending_panel = hovered.then(|| {
+                        cx.spawn(async move |_, cx| {
+                            cx.background_executor().timer(HOVER_DELAY).await;
+                            cx.update(|cx| request(panel, false, cx));
+                        })
+                    });
+                }))
             })
-        });
     }
 
     fn workspaces(&self) -> Div {
         let active = self.status.active_workspace;
-        pill(DIM)
+        pill(theme::DIM)
             .px(px(4.))
             .gap(px(4.))
             .children(self.status.workspaces.iter().map(|&id| {
@@ -168,11 +149,15 @@ impl Bar {
                     .min_w(px(if id == active { 34. } else { 22. }))
                     .rounded_full()
                     .cursor_pointer()
-                    .when(id == active, |d| d.bg(rgba(BLUE)).text_color(rgba(DARK)))
-                    .when(id != active, |d| d.hover(|style| style.bg(rgba(HOVER))))
+                    .when(id == active, |d| {
+                        d.bg(rgba(theme::BLUE)).text_color(rgba(theme::DARK))
+                    })
+                    .when(id != active, |d| {
+                        d.hover(|style| style.bg(rgba(theme::HOVER)))
+                    })
                     .on_click(move |_, _, _| {
                         let lua = format!("hl.dsp.focus({{ workspace = {id} }})");
-                        run("hyprctl", vec!["dispatch".into(), lua]);
+                        sys::spawn("hyprctl", vec!["dispatch".into(), lua]);
                     })
                     .child(id.to_string())
             }))
@@ -180,50 +165,38 @@ impl Bar {
 
     fn network(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (glyph, label, color) = match self.status.network {
-            Network::Ethernet => ("\u{f796}", "online", TEAL),
-            Network::Wifi => ("\u{f1eb}", "online", TEAL),
-            Network::Offline => ("\u{f127}", "offline", RED),
+            Network::Ethernet => ("\u{f796}", "online", theme::TEAL),
+            Network::Wifi => ("\u{f1eb}", "online", theme::TEAL),
+            Network::Offline => ("\u{f127}", "offline", theme::RED),
         };
-        button("network", color)
-            .on_click(cx.listener(|bar, _, _, cx| {
-                bar.pending_menu = None;
-                let request = launcher::Request {
-                    panel: launcher::Panel::Network,
-                    toggle: true,
-                };
-                launcher::show(request, cx);
-            }))
-            .on_hover(cx.listener(|bar, hovered: &bool, _, cx| {
-                bar.hover_menu(Menu::Network, *hovered, cx)
-            }))
-            .child(icon(glyph))
-            .child(label)
+        let content = button("network", color).child(icon(glyph)).child(label);
+        self.opens(content, Panel::Network, cx)
     }
 
     fn volume(&self) -> Option<Stateful<Div>> {
         let (percent, muted) = self.status.volume?;
         let (glyph, label, color) = if muted {
-            ("\u{f6a9}", "muted".to_string(), MUTED)
+            ("\u{f6a9}", "muted".to_string(), theme::MUTED)
         } else {
             let glyph = match percent {
                 0..34 => "\u{f026}",
                 34..67 => "\u{f027}",
                 _ => "\u{f028}",
             };
-            (glyph, format!("{percent}%"), YELLOW)
+            (glyph, format!("{percent}%"), theme::YELLOW)
         };
         Some(
             button("volume", color)
                 .on_click(|_, _, _| {
                     let args = ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
-                    run("wpctl", args.map(String::from).to_vec());
+                    sys::spawn("wpctl", args.map(String::from).to_vec());
                 })
                 .child(icon(glyph))
                 .child(label),
         )
     }
 
-    fn battery(&self) -> Option<Stateful<Div>> {
+    fn battery(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (percent, charging) = self.status.battery?;
         let glyph = if charging {
             "\u{f0e7}"
@@ -238,23 +211,18 @@ impl Bar {
         };
         let critical = percent <= 15 && !charging;
         let color = match percent {
-            _ if critical => DARK,
-            0..=30 if !charging => PEACH,
-            _ => GREEN,
+            _ if critical => theme::DARK,
+            0..=30 if !charging => theme::PEACH,
+            _ => theme::GREEN,
         };
-        Some(
-            button("battery", color)
-                .when(critical, |d| d.bg(rgba(RED)).hover(|style| style.bg(rgba(RED))))
-                .on_click(|_, _, cx| {
-                    let request = launcher::Request {
-                        panel: launcher::Panel::Power,
-                        toggle: true,
-                    };
-                    launcher::show(request, cx);
-                })
-                .child(icon(glyph))
-                .child(format!("{percent}%")),
-        )
+        let content = button("battery", color)
+            .when(critical, |d| {
+                d.bg(rgba(theme::RED))
+                    .hover(|style| style.bg(rgba(theme::RED)))
+            })
+            .child(icon(glyph))
+            .child(format!("{percent}%"));
+        Some(self.opens(content, Panel::Power, cx))
     }
 }
 
@@ -265,63 +233,34 @@ impl Render for Bar {
             title.push('…');
         }
 
+        let apps = button("apps", theme::DARK)
+            .bg(rgba(theme::BLUE))
+            .hover(|style| style.bg(rgba(theme::BLUE_HOVER)))
+            .font_weight(FontWeight::EXTRA_BOLD)
+            .child("Apps");
+        let terminal = button("terminal", theme::GREEN)
+            .on_click(|_, _, _| sys::spawn("terminator", vec![]))
+            .child(icon("\u{f120}"));
         let left = div()
             .flex()
             .gap(px(8.))
-            .child(
-                button("apps", DARK)
-                    .bg(rgba(BLUE))
-                    .hover(|style| style.bg(rgba(BLUE_HOVER)))
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .on_click(cx.listener(|bar, _, _, cx| {
-                        bar.pending_menu = None;
-                        Menu::Apps.open(cx);
-                    }))
-                    .on_hover(cx.listener(|bar, hovered: &bool, _, cx| {
-                        bar.hover_menu(Menu::Apps, *hovered, cx)
-                    }))
-                    .child("Apps"),
-            )
-            .child(
-                button("terminal", GREEN)
-                    .on_click(|_, _, _| run("terminator", vec![]))
-                    .child(icon("\u{f120}")),
-            )
+            .child(self.opens(apps, Panel::Apps, cx))
+            .child(terminal)
             .child(self.workspaces())
-            .when(!title.is_empty(), |d| d.child(pill(SUBTEXT).child(title)));
+            .when(!title.is_empty(), |d| {
+                d.child(pill(theme::SUBTEXT).child(title))
+            });
 
+        let system = button("sysinfo", theme::MAUVE).child(icon("\u{f2db}"));
+        let clock = button("clock", theme::LAVENDER).child(self.status.clock.clone());
         let right = div()
             .flex()
             .gap(px(8.))
-            .child(
-                button("sysinfo", MAUVE)
-                    .on_click(cx.listener(|bar, _, _, cx| {
-                        bar.pending_menu = None;
-                        Menu::SystemInfo.open(cx);
-                    }))
-                    .on_hover(cx.listener(|bar, hovered: &bool, _, cx| {
-                        bar.hover_menu(Menu::SystemInfo, *hovered, cx)
-                    }))
-                    .child(icon("\u{f2db}")),
-            )
+            .child(self.opens(system, Panel::System, cx))
             .child(self.network(cx))
             .children(self.volume())
-            .children(self.battery())
-            .child(
-                button("clock", LAVENDER)
-                    .on_click(cx.listener(|bar, _, _, cx| {
-                        bar.pending_menu = None;
-                        let request = launcher::Request {
-                            panel: launcher::Panel::History,
-                            toggle: true,
-                        };
-                        launcher::show(request, cx);
-                    }))
-                    .on_hover(cx.listener(|bar, hovered: &bool, _, cx| {
-                        bar.hover_menu(Menu::History, *hovered, cx)
-                    }))
-                    .child(self.status.clock.clone()),
-            );
+            .children(self.battery(cx))
+            .child(self.opens(clock, Panel::History, cx));
 
         // Nothing in the middle: on the Mac's own display that is where the notch is.
         div()
@@ -329,10 +268,10 @@ impl Render for Bar {
             .flex()
             .items_center()
             .justify_between()
-            .font_family("JetBrains Mono")
+            .font_family(theme::FONT)
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(12.))
-            .text_color(rgba(TEXT))
+            .text_color(rgba(theme::TEXT))
             .child(left)
             .child(right)
     }
@@ -340,11 +279,11 @@ impl Render for Bar {
 
 pub fn start() {
     application().run(|cx: &mut App| {
-        launcher::serve(cx);
+        panel::serve(cx);
         notify::serve(cx);
         // One bar on every display, like Waybar.
         for display in cx.displays() {
-            let width = display.bounds().size.width - px(2. * SIDE_MARGIN);
+            let width = display.bounds().size.width - px(2. * SCREEN_MARGIN);
             let changed = status::watch_hyprland();
             cx.open_window(
                 WindowOptions {
@@ -352,7 +291,7 @@ pub fn start() {
                     display_id: Some(display.id()),
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: point(px(0.), px(0.)),
-                        size: Size::new(width, px(HEIGHT)),
+                        size: Size::new(width, px(BAR_HEIGHT)),
                     })),
                     app_id: Some("bar".to_string()),
                     window_background: WindowBackgroundAppearance::Transparent,
@@ -360,8 +299,8 @@ pub fn start() {
                         namespace: "bar".to_string(),
                         layer: Layer::Top,
                         anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-                        exclusive_zone: Some(px(HEIGHT)),
-                        margin: Some((px(4.), px(SIDE_MARGIN), px(0.), px(SIDE_MARGIN))),
+                        exclusive_zone: Some(px(BAR_HEIGHT)),
+                        margin: Some((px(BAR_TOP), px(SCREEN_MARGIN), px(0.), px(SCREEN_MARGIN))),
                         keyboard_interactivity: KeyboardInteractivity::None,
                         ..Default::default()
                     }),

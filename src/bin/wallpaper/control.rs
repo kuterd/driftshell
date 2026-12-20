@@ -1,12 +1,7 @@
 //! The socket that `wallpaperctl` talks to. A message is a number of
 //! milliseconds to animate for, as text.
 
-use std::{
-    env, fs,
-    io::Read,
-    os::unix::net::UnixListener,
-    time::Duration,
-};
+use std::{env, fs, io::Read, os::unix::net::UnixListener, time::Duration};
 
 pub fn socket_path() -> String {
     let runtime = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());

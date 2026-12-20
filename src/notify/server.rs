@@ -77,7 +77,12 @@ impl Server {
 
     fn get_server_information(&self) -> (String, String, String, String) {
         let version = env!("CARGO_PKG_VERSION");
-        ("driftshell".into(), "driftshell".into(), version.into(), "1.2".into())
+        (
+            "driftshell".into(),
+            "driftshell".into(),
+            version.into(),
+            "1.2".into(),
+        )
     }
 }
 

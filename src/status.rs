@@ -3,7 +3,6 @@
 use std::{
     fs,
     io::{BufRead, BufReader},
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -11,9 +10,7 @@ use std::{
     thread,
 };
 
-use serde_json::Value;
-
-use crate::supervisor::event_socket;
+use crate::{supervisor::event_socket, sys};
 
 #[derive(Default, Clone, PartialEq)]
 pub struct Status {
@@ -34,19 +31,6 @@ pub enum Network {
     Offline,
     Ethernet,
     Wifi,
-}
-
-fn output(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-fn hyprctl(what: &str) -> Value {
-    output("hyprctl", &["-j", what])
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Value::Null)
 }
 
 /// Sets the returned flag whenever Hyprland reports an event.
@@ -89,26 +73,13 @@ fn network() -> Network {
 
 fn volume() -> Option<(u32, bool)> {
     // "Volume: 0.45" or "Volume: 0.45 [MUTED]"
-    let out = output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
+    let out = sys::output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
     let level: f32 = out.split_whitespace().nth(1)?.parse().ok()?;
     Some(((level * 100.0).round() as u32, out.contains("MUTED")))
 }
 
-fn battery() -> Option<(u32, bool)> {
-    for entry in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
-        let read = |name: &str| fs::read_to_string(entry.path().join(name)).unwrap_or_default();
-        if read("type").trim() != "Battery" || read("scope").trim() == "Device" {
-            continue;
-        }
-        if let Ok(percent) = read("capacity").trim().parse() {
-            return Some((percent, read("status").trim() == "Charging"));
-        }
-    }
-    None
-}
-
 pub fn read() -> Status {
-    let mut workspaces: Vec<i64> = hyprctl("workspaces")
+    let mut workspaces: Vec<i64> = sys::hyprctl("workspaces")
         .as_array()
         .into_iter()
         .flatten()
@@ -119,14 +90,14 @@ pub fn read() -> Status {
 
     Status {
         workspaces,
-        active_workspace: hyprctl("activeworkspace")["id"].as_i64().unwrap_or(1),
-        title: hyprctl("activewindow")["title"]
+        active_workspace: sys::hyprctl("activeworkspace")["id"].as_i64().unwrap_or(1),
+        title: sys::hyprctl("activewindow")["title"]
             .as_str()
             .unwrap_or_default()
             .to_string(),
         network: network(),
         volume: volume(),
-        battery: battery(),
+        battery: sys::battery().map(|b| (b.percent, b.charging())),
         clock: chrono::Local::now()
             .format("%a %e %b  ·  %H:%M")
             .to_string(),

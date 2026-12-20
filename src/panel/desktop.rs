@@ -37,7 +37,9 @@ fn find_icon(name: &str) -> Option<PathBuf> {
     if name.starts_with('/') {
         return Path::new(name).exists().then(|| name.into());
     }
-    const SIZES: [&str; 7] = ["scalable", "64x64", "48x48", "128x128", "256x256", "32x32", "512x512"];
+    const SIZES: [&str; 7] = [
+        "scalable", "64x64", "48x48", "128x128", "256x256", "32x32", "512x512",
+    ];
     for dir in data_dirs() {
         for theme in ["hicolor", "Adwaita", "breeze"] {
             for size in SIZES {
@@ -127,7 +129,11 @@ pub fn load() -> Vec<App> {
             if path.extension().is_none_or(|ext| ext != "desktop") {
                 continue;
             }
-            let id = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let id = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             if !seen.insert(id.clone()) {
                 continue;
             }

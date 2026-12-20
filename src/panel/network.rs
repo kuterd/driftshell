@@ -1,11 +1,15 @@
-//! Details of the current connections, for the network panel.
+//! Details of the current connections.
 
-use std::{collections::HashMap, fs, process::Command};
+use std::{collections::HashMap, fs, process::Command, time::Instant};
 
+use gpui::{Div, FontWeight, div, prelude::*, px};
 use serde_json::Value;
 
+use super::widgets;
+use crate::sys;
+
 /// Bytes received and sent so far, per interface.
-pub type Counters = HashMap<String, (u64, u64)>;
+type Counters = HashMap<String, (u64, u64)>;
 
 #[derive(Default, Clone)]
 pub struct Link {
@@ -15,19 +19,10 @@ pub struct Link {
 }
 
 #[derive(Default, Clone)]
-pub struct Connections {
+pub struct Info {
     /// In a virtual machine the real connection belongs to the host.
     pub virtual_machine: bool,
     pub links: Vec<Link>,
-}
-
-fn output(program: &str, args: &[&str]) -> String {
-    Command::new(program)
-        .args(args)
-        .env("LC_ALL", "C.UTF-8")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
 }
 
 fn attribute(interface: &str, name: &str) -> String {
@@ -70,7 +65,11 @@ fn wifi_line(line: &str) -> Option<Vec<(&'static str, String)>> {
     let frequency = fields.next()?;
     let security = fields.next()?;
     let ssid = fields.next()?.replace("\\:", ":").replace("\\\\", "\\");
-    let security = if security.is_empty() { "Open" } else { security };
+    let security = if security.is_empty() {
+        "Open"
+    } else {
+        security
+    };
     Some(vec![
         ("Network", ssid),
         ("Signal", format!("{signal}%")),
@@ -81,17 +80,27 @@ fn wifi_line(line: &str) -> Option<Vec<(&'static str, String)>> {
 
 fn wifi(interface: &str) -> Vec<(&'static str, String)> {
     let args = [
-        "-t", "-f", "ACTIVE,SIGNAL,FREQ,SECURITY,SSID", "device", "wifi", "list",
-        "ifname", interface, "--rescan", "no",
+        "-t",
+        "-f",
+        "ACTIVE,SIGNAL,FREQ,SECURITY,SSID",
+        "device",
+        "wifi",
+        "list",
+        "ifname",
+        interface,
+        "--rescan",
+        "no",
     ];
-    output("nmcli", &args)
+    sys::output("nmcli", &args)
+        .unwrap_or_default()
         .lines()
         .find_map(wifi_line)
         .unwrap_or_default()
 }
 
 fn dns(interface: &str) -> String {
-    let found = output("nmcli", &["-g", "IP4.DNS", "device", "show", interface]);
+    let args = ["-g", "IP4.DNS", "device", "show", interface];
+    let found = sys::output("nmcli", &args).unwrap_or_default();
     let found = found.trim().replace(" | ", ", ");
     if !found.is_empty() {
         return found;
@@ -112,7 +121,7 @@ fn rate(bytes_per_second: f32) -> String {
     }
 }
 
-pub fn counters() -> Counters {
+fn counters() -> Counters {
     let Ok(entries) = fs::read_dir("/sys/class/net") else {
         return Counters::new();
     };
@@ -127,12 +136,24 @@ pub fn counters() -> Counters {
         .collect()
 }
 
-/// Measures speed against earlier counters taken `seconds` ago.
-pub fn read(before: Option<(&Counters, f32)>, now: &Counters) -> Connections {
-    let addresses: Value =
-        serde_json::from_str(&output("ip", &["-j", "address"])).unwrap_or_default();
-    let routes: Value =
-        serde_json::from_str(&output("ip", &["-j", "route", "show", "default"])).unwrap_or_default();
+fn ip(args: &[&str]) -> Value {
+    sys::output("ip", args)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The previous byte counters and when they were read, to measure speed against.
+#[derive(Default)]
+pub struct State(Option<(Counters, Instant)>);
+
+pub fn read(previous: &mut State) -> Info {
+    let now = counters();
+    let before = previous
+        .0
+        .as_ref()
+        .map(|(c, at)| (c, at.elapsed().as_secs_f32()));
+    let addresses = ip(&["-j", "address"]);
+    let routes = ip(&["-j", "route", "show", "default"]);
 
     let mut links = Vec::new();
     for interface in addresses.as_array().into_iter().flatten() {
@@ -143,13 +164,21 @@ pub fn read(before: Option<(&Counters, f32)>, now: &Counters) -> Connections {
         let Some(kind) = kind(name).filter(|_| up) else {
             continue;
         };
-        let mut rows = if kind == "Wi-Fi" { wifi(name) } else { Vec::new() };
+        let mut rows = if kind == "Wi-Fi" {
+            wifi(name)
+        } else {
+            Vec::new()
+        };
         for address in interface["addr_info"].as_array().into_iter().flatten() {
             // Link-local addresses are of no use to anyone.
             if address["scope"] != "global" {
                 continue;
             }
-            let label = if address["family"] == "inet" { "IPv4" } else { "IPv6" };
+            let label = if address["family"] == "inet" {
+                "IPv4"
+            } else {
+                "IPv6"
+            };
             if let Some(ip) = address["local"].as_str() {
                 rows.push((label, format!("{ip}/{}", address["prefixlen"])));
             }
@@ -188,10 +217,43 @@ pub fn read(before: Option<(&Counters, f32)>, now: &Counters) -> Connections {
         .args(["--vm", "--quiet"])
         .status()
         .is_ok_and(|status| status.success());
-    Connections {
+    previous.0 = Some((now, Instant::now()));
+    Info {
         virtual_machine,
         links,
     }
+}
+
+pub fn view(info: &Info) -> Div {
+    let links = info.links.iter().map(|link| {
+        div()
+            .flex()
+            .flex_col()
+            .pb(px(6.))
+            .child(
+                div()
+                    .h(px(22.))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child(format!("{} ({})", link.kind, link.name)),
+            )
+            .children(link.rows.iter().map(|(label, value)| {
+                div()
+                    .flex()
+                    .min_h(px(19.))
+                    .child(widgets::note(label).w(px(76.)).flex_shrink_0())
+                    .child(div().flex_1().child(value.clone()))
+            }))
+    });
+    widgets::column()
+        .children(links)
+        .when(info.links.is_empty(), |d| {
+            d.child(widgets::note("Not connected"))
+        })
+        .when(info.virtual_machine, |d| {
+            d.child(widgets::note(
+                "Virtual machine: shares the host's connection",
+            ))
+        })
 }
 
 #[cfg(test)]

@@ -24,7 +24,10 @@ pub fn event_socket() -> Option<UnixStream> {
 
 fn name() -> String {
     let exe = env::current_exe().unwrap_or_default();
-    exe.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    exe.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn start_ui() -> std::io::Result<Child> {
@@ -56,10 +59,10 @@ fn monitor_changes() -> mpsc::Receiver<()> {
         };
         for line in BufReader::new(socket).split(b'\n') {
             let Ok(line) = line else { break };
-            if line.starts_with(b"monitoradded>>") || line.starts_with(b"monitorremoved>>") {
-                if sender.send(()).is_err() {
-                    break;
-                }
+            let changed =
+                line.starts_with(b"monitoradded>>") || line.starts_with(b"monitorremoved>>");
+            if changed && sender.send(()).is_err() {
+                break;
             }
         }
     });

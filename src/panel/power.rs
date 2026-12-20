@@ -1,17 +1,22 @@
 //! What is using the battery. Linux does not report power per app, so CPU time
 //! stands in for it.
 
-use std::{collections::HashMap, fs};
+use std::{collections::HashMap, fs, time::Instant};
+
+use gpui::{Div, div, prelude::*, px};
+
+use super::widgets;
+use crate::sys;
 
 /// Kernel clock ticks per second, as used in `/proc`.
 const TICKS: f32 = 100.0;
 const ROWS: usize = 6;
 
 /// CPU ticks used so far by each process, with its name.
-pub type Sample = HashMap<u32, (String, u64)>;
+type Sample = HashMap<u32, (String, u64)>;
 
 #[derive(Default, Clone)]
-pub struct Power {
+pub struct Info {
     /// For example "47%, charging".
     pub battery: String,
     /// App name and percent of one core, busiest first. `None` until measured.
@@ -28,7 +33,7 @@ fn parse(stat: &str) -> Option<(String, u64)> {
     Some((name, user + system))
 }
 
-pub fn sample() -> Sample {
+fn sample() -> Sample {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Sample::new();
     };
@@ -60,22 +65,35 @@ fn busiest(before: &Sample, after: &Sample, seconds: f32) -> Vec<(String, f32)> 
     apps
 }
 
-fn battery() -> String {
-    let supplies = fs::read_dir("/sys/class/power_supply").into_iter().flatten();
-    for entry in supplies.flatten() {
-        let read = |name: &str| fs::read_to_string(entry.path().join(name)).unwrap_or_default();
-        if read("type").trim() == "Battery" && read("scope").trim() != "Device" {
-            let state = read("status").trim().to_lowercase();
-            return format!("{}%, {state}", read("capacity").trim());
-        }
-    }
-    "No battery".to_string()
+/// The previous sample and when it was taken.
+#[derive(Default)]
+pub struct State(Option<(Sample, Instant)>);
+
+pub fn read(previous: &mut State) -> Info {
+    let now = sample();
+    let apps = previous
+        .0
+        .as_ref()
+        .map(|(before, at)| busiest(before, &now, at.elapsed().as_secs_f32()));
+    previous.0 = Some((now, Instant::now()));
+    let battery = match sys::battery() {
+        Some(b) => format!("{}%, {}", b.percent, b.state),
+        None => "No battery".to_string(),
+    };
+    Info { battery, apps }
 }
 
-/// Measures against an earlier sample taken `seconds` ago.
-pub fn read(before: Option<(&Sample, f32)>, now: &Sample) -> Power {
-    Power {
-        battery: battery(),
-        apps: before.map(|(before, seconds)| busiest(before, now, seconds)),
+pub fn view(info: &Info) -> Div {
+    let note = |text| widgets::note(text).h(px(20.));
+    let list = widgets::column()
+        .child(div().h(px(22.)).child(format!("Battery {}", info.battery)))
+        .child(note("Using the most CPU").pt(px(4.)));
+    match &info.apps {
+        None => list.child(note("Measuring...")),
+        Some(apps) if apps.is_empty() => list.child(note("Nothing much")),
+        Some(apps) => list.children(
+            apps.iter()
+                .map(|(name, percent)| widgets::spread(name, format!("{percent:.0}%"))),
+        ),
     }
 }

@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use super::{Center, DISMISSED, Note, activate, close};
+use crate::theme;
 
 const WIDTH: f32 = 340.;
 const HEIGHT: f32 = 96.;
@@ -18,17 +19,23 @@ pub struct Stack {
 fn card(note: &Note, cx: &mut Context<Stack>) -> impl IntoElement + use<> {
     let id = note.id;
     let accent = match note.urgency {
-        0 => 0x6c7086ff,
-        2 => 0xf38ba8ff,
-        _ => 0x89b4faff,
+        0 => theme::MUTED,
+        2 => theme::RED,
+        _ => theme::BLUE,
     };
     let heading = div()
         .flex()
         .items_center()
         .gap(px(7.))
         .text_size(px(11.))
-        .text_color(rgba(0x7f849cff))
-        .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(rgba(accent)))
+        .text_color(rgba(theme::DIM))
+        .child(
+            div()
+                .size(px(7.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(rgba(accent)),
+        )
         .child(div().flex_1().truncate().child(note.app.clone()))
         .child(note.time.clone());
     div()
@@ -41,7 +48,11 @@ fn card(note: &Note, cx: &mut Context<Stack>) -> impl IntoElement + use<> {
         .px(px(16.))
         .rounded(px(14.))
         .border_1()
-        .border_color(rgba(if note.urgency == 2 { 0xf38ba880 } else { 0xffffff1f }))
+        .border_color(rgba(if note.urgency == 2 {
+            0xf38ba880
+        } else {
+            theme::OUTLINE
+        }))
         .bg(rgba(0x181825f5))
         .overflow_hidden()
         .cursor_pointer()
@@ -60,7 +71,7 @@ fn card(note: &Note, cx: &mut Context<Stack>) -> impl IntoElement + use<> {
         )
         .child(
             div()
-                .text_color(rgba(0xbac2deff))
+                .text_color(rgba(theme::BRIGHT_SUBTEXT))
                 .line_clamp(2)
                 .child(note.body.clone()),
         )
@@ -73,9 +84,9 @@ impl Render for Stack {
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .font_family("JetBrains Mono")
+            .font_family(theme::FONT)
             .text_size(px(12.))
-            .text_color(rgba(0xcdd6f4ff))
+            .text_color(rgba(theme::TEXT))
             .children(self.notes.iter().map(|note| card(note, cx)))
     }
 }
