@@ -37,7 +37,7 @@ fn main() {
         if lock.try_lock().is_err() {
             return eprintln!("driftshell: already running");
         }
-        if let Err(error) = supervisor::run() {
+        if let Err(error) = supervisor::run(config::shell_stamp) {
             eprintln!("driftshell: {error}");
         }
     }

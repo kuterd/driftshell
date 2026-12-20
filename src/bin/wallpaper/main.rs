@@ -1,6 +1,6 @@
 //! Animated ASCII wallpaper: a slice through 3D Perlin noise that moves along
-//! the Z axis when `wallpaperctl` asks it to. Set up in the `[wallpaper]`
-//! section of driftshell's settings.
+//! the Z axis when `wallpaperctl` asks it to. Set up in driftshell's
+//! `wallpaper.toml`.
 
 #[path = "../../config.rs"]
 mod config;
@@ -12,6 +12,7 @@ mod supervisor;
 
 use std::{
     env,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -64,15 +65,10 @@ struct Glyph {
 
 /// Shapes each band's character once; frames then only place the glyphs.
 fn glyphs(window: &mut Window) -> Vec<Option<Glyph>> {
-    let settings = config::get();
+    let settings = config::wallpaper();
     let mut face = font(settings.font.clone());
     face.weight = FontWeight::NORMAL;
-    let drawn = settings
-        .wallpaper
-        .characters
-        .chars()
-        .zip(settings.wallpaper.colors)
-        .map(Some);
+    let drawn = settings.characters.chars().zip(settings.colors).map(Some);
     std::iter::once(None)
         .chain(drawn)
         .map(|band| {
@@ -132,7 +128,7 @@ fn animate_on_request(settings: Settings, motion: Entity<Motion>, cx: &mut App) 
             let Some(length) = request else { continue };
             // Zero asks for the configured length.
             let length = if length.is_zero() {
-                Duration::from_secs_f32(config::get().wallpaper.burst_seconds.clamp(0.1, 60.))
+                Duration::from_secs_f32(config::wallpaper().burst_seconds.clamp(0.1, 60.))
             } else {
                 length
             };
@@ -178,7 +174,7 @@ impl Render for Wallpaper {
             canvas(
                 |_, _, _| {},
                 move |bounds: Bounds<Pixels>, _, window, _| {
-                    let background = config::get().wallpaper.background;
+                    let background = config::wallpaper().background;
                     window.paint_quad(fill(bounds, rgba(background.0)));
                     let glyphs = glyphs(window);
                     let columns = (f32::from(bounds.size.width) / CELL_W).ceil() as usize;
@@ -211,7 +207,7 @@ impl Render for Wallpaper {
 }
 
 fn settings() -> Settings {
-    let wallpaper = &config::get().wallpaper;
+    let wallpaper = config::wallpaper();
     Settings {
         seed: wallpaper.seed,
         speed: wallpaper.speed,
@@ -221,12 +217,19 @@ fn settings() -> Settings {
 
 fn main() {
     if !env::args().any(|arg| arg == supervisor::UI_FLAG) {
-        if let Err(error) = supervisor::run() {
+        if let Err(error) = supervisor::run(config::wallpaper_stamp) {
             eprintln!("wallpaper: {error}");
         }
         return;
     }
     let settings = settings();
+    if let Some(error) = config::wallpaper_error() {
+        // driftshell shows it.
+        let args = ["-a", "wallpaper", "Settings not applied", error];
+        if let Err(error) = Command::new("notify-send").args(args).status() {
+            eprintln!("wallpaper: notify-send: {error}");
+        }
+    }
     application().run(move |cx: &mut App| {
         let motion = cx.new(|_| Motion::default());
         animate_on_request(settings, motion.clone(), cx);

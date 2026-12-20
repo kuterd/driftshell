@@ -1,5 +1,6 @@
 //! Settings, read once at start: the chosen theme, then the user's own file on
-//! top of it. The supervisor restarts the program when either changes.
+//! top of it. The shell reads `config.toml` and the wallpaper `wallpaper.toml`.
+//! The supervisor restarts a program when what it read changes.
 // Shared by several programs, each of which reads only part of it.
 #![allow(dead_code)]
 
@@ -102,6 +103,10 @@ impl Default for Battery {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wallpaper {
+    #[serde(rename = "theme")]
+    _theme: Option<String>,
+    #[serde(default = "default_font")]
+    pub font: String,
     pub background: Color,
     pub colors: [Color; 8],
     #[serde(default = "default_characters")]
@@ -144,7 +149,6 @@ pub struct Config {
     pub bar: Bar,
     #[serde(default)]
     pub battery: Battery,
-    pub wallpaper: Wallpaper,
 }
 
 fn default_font() -> String {
@@ -174,66 +178,147 @@ fn built_in(name: &str) -> Option<&'static str> {
     BUILT_IN.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
 }
 
-/// Builds the configuration from the user's file and a way to find themes.
-fn build(user: &str, theme_file: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
-    let parse = |text: &str| text.parse::<Table>().map_err(|e| e.to_string());
-    let user = parse(user)?;
-    let name = user.get("theme").and_then(Value::as_str).unwrap_or("mocha");
-    let theme = theme_file(name)
-        .or_else(|| built_in(name).map(String::from))
-        .ok_or_else(|| format!("there is no theme called \"{name}\""))?;
-    // Mocha first, so that a theme may leave things out.
-    let mut merged = parse(built_in("mocha").unwrap_or_default())?;
-    merge(&mut merged, parse(&theme)?);
-    merge(&mut merged, user);
-    merged.try_into().map_err(|e| e.to_string())
+fn parse(text: &str) -> Result<Table, String> {
+    text.parse().map_err(|e: toml::de::Error| e.to_string())
 }
 
-struct Loaded {
-    config: Config,
+fn theme_name(settings: &Table) -> Option<&str> {
+    settings.get("theme").and_then(Value::as_str)
+}
+
+/// A theme's colors. Mocha goes underneath, so that a theme may leave things out.
+fn theme(name: &str, theme_file: impl Fn(&str) -> Option<String>) -> Result<Table, String> {
+    let text = theme_file(name)
+        .or_else(|| built_in(name).map(String::from))
+        .ok_or_else(|| format!("there is no theme called \"{name}\""))?;
+    let mut merged = parse(built_in("mocha").unwrap_or_default())?;
+    merge(&mut merged, parse(&text)?);
+    Ok(merged)
+}
+
+/// Builds the shell's settings from `config.toml`.
+fn shell(user: &str, theme_file: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+    let user = parse(user)?;
+    let mut merged = theme(theme_name(&user).unwrap_or("mocha"), theme_file)?;
+    // The wallpaper's colors are not the shell's business.
+    merged.remove("wallpaper");
+    merge(&mut merged, user);
+    merged
+        .try_into()
+        .map_err(|e: toml::de::Error| e.to_string())
+}
+
+/// Builds the wallpaper's settings from `wallpaper.toml`. With no theme of its
+/// own it takes the shell's.
+fn paper(
+    user: &str,
+    shell_theme: Option<&str>,
+    theme_file: impl Fn(&str) -> Option<String>,
+) -> Result<Wallpaper, String> {
+    let user = parse(user)?;
+    let name = theme_name(&user).or(shell_theme).unwrap_or("mocha");
+    let mut merged = match theme(name, theme_file)?.remove("wallpaper") {
+        Some(Value::Table(table)) => table,
+        _ => Table::new(),
+    };
+    merge(&mut merged, user);
+    merged
+        .try_into()
+        .map_err(|e: toml::de::Error| e.to_string())
+}
+
+fn read(file: &str) -> String {
+    fs::read_to_string(directory().join(file)).unwrap_or_default()
+}
+
+fn theme_file(name: &str) -> Option<String> {
+    fs::read_to_string(directory().join(format!("themes/{name}.toml"))).ok()
+}
+
+fn shell_theme() -> Option<String> {
+    let settings = parse(&read("config.toml")).ok()?;
+    theme_name(&settings).map(String::from)
+}
+
+struct Loaded<T> {
+    settings: T,
     error: Option<String>,
 }
 
-fn loaded() -> &'static Loaded {
-    static LOADED: OnceLock<Loaded> = OnceLock::new();
-    LOADED.get_or_init(|| {
-        let user = fs::read_to_string(directory().join("config.toml")).unwrap_or_default();
-        let theme_file =
-            |name: &str| fs::read_to_string(directory().join(format!("themes/{name}.toml"))).ok();
-        match build(&user, theme_file) {
-            Ok(config) => Loaded {
-                config,
-                error: None,
-            },
-            // A typo must not leave the desktop without a bar.
-            Err(error) => {
-                eprintln!("config: {error}");
-                Loaded {
-                    config: build("", |_| None).expect("the built-in theme is valid"),
-                    error: Some(error),
-                }
+/// A typo must not leave the desktop without a bar or wallpaper, so fall back to
+/// the defaults and keep the message.
+fn or_default<T>(
+    file: &str,
+    built: Result<T, String>,
+    default: impl FnOnce() -> Result<T, String>,
+) -> Loaded<T> {
+    match built {
+        Ok(settings) => Loaded {
+            settings,
+            error: None,
+        },
+        Err(error) => {
+            eprintln!("{file}: {error}");
+            Loaded {
+                settings: default().expect("the built-in theme is valid"),
+                error: Some(format!("{file}: {error}")),
             }
         }
+    }
+}
+
+fn loaded_shell() -> &'static Loaded<Config> {
+    static LOADED: OnceLock<Loaded<Config>> = OnceLock::new();
+    LOADED.get_or_init(|| {
+        let built = shell(&read("config.toml"), theme_file);
+        or_default("config.toml", built, || shell("", |_| None))
+    })
+}
+
+fn loaded_wallpaper() -> &'static Loaded<Wallpaper> {
+    static LOADED: OnceLock<Loaded<Wallpaper>> = OnceLock::new();
+    LOADED.get_or_init(|| {
+        let built = paper(
+            &read("wallpaper.toml"),
+            shell_theme().as_deref(),
+            theme_file,
+        );
+        or_default("wallpaper.toml", built, || paper("", None, |_| None))
     })
 }
 
 pub fn get() -> &'static Config {
-    &loaded().config
+    &loaded_shell().settings
 }
 
-/// What is wrong with the user's settings, if they could not be used.
+pub fn wallpaper() -> &'static Wallpaper {
+    &loaded_wallpaper().settings
+}
+
+/// What is wrong with `config.toml`, if it could not be used.
 pub fn error() -> Option<&'static str> {
-    loaded().error.as_deref()
+    loaded_shell().error.as_deref()
 }
 
-/// Changes whenever the settings or a theme file do.
-pub fn stamp() -> Vec<(PathBuf, SystemTime)> {
+/// What is wrong with `wallpaper.toml`, if it could not be used.
+pub fn wallpaper_error() -> Option<&'static str> {
+    loaded_wallpaper().error.as_deref()
+}
+
+/// Differs whenever a program's settings have changed.
+#[derive(PartialEq)]
+pub struct Stamp {
+    files: Vec<(PathBuf, SystemTime)>,
+    followed_theme: Option<String>,
+}
+
+fn stamp(file: &str, followed_theme: Option<String>) -> Stamp {
     let themes = fs::read_dir(directory().join("themes"))
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path());
-    let mut files: Vec<_> = std::iter::once(directory().join("config.toml"))
+    let mut files: Vec<_> = std::iter::once(directory().join(file))
         .chain(themes)
         .filter_map(|path| {
             let modified = fs::metadata(&path).ok()?.modified().ok()?;
@@ -241,7 +326,19 @@ pub fn stamp() -> Vec<(PathBuf, SystemTime)> {
         })
         .collect();
     files.sort();
-    files
+    Stamp {
+        files,
+        followed_theme,
+    }
+}
+
+pub fn shell_stamp() -> Stamp {
+    stamp("config.toml", None)
+}
+
+/// The wallpaper also cares which theme the shell uses, but nothing else of it.
+pub fn wallpaper_stamp() -> Stamp {
+    stamp("wallpaper.toml", shell_theme())
 }
 
 #[cfg(test)]
@@ -252,18 +349,30 @@ mod tests {
     fn every_built_in_theme_loads() {
         for (name, _) in BUILT_IN {
             let user = format!("theme = \"{name}\"");
-            build(&user, |_| None).unwrap_or_else(|e| panic!("{name}: {e}"));
+            shell(&user, |_| None).unwrap_or_else(|e| panic!("{name}: {e}"));
+            paper(&user, None, |_| None).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
-        let example = include_str!("../config.example.toml");
-        build(example, |_| None).unwrap();
+        shell(include_str!("../config.example.toml"), |_| None).unwrap();
+        let example = include_str!("../wallpaper.example.toml");
+        paper(example, None, |_| None).unwrap();
     }
 
     #[test]
     fn the_users_file_overrides_the_theme() {
         let user = "theme = \"nord\"\n[colors]\naccent = \"#ff000080\"";
-        let config = build(user, |_| None).unwrap();
+        let config = shell(user, |_| None).unwrap();
         assert_eq!(config.colors.accent, Color(0xff000080));
         assert_eq!(config.colors.background, Color(0x2e3440ff));
+    }
+
+    #[test]
+    fn the_wallpaper_follows_the_shell_unless_told_otherwise() {
+        let background = |user, shell| paper(user, shell, |_| None).unwrap().background;
+        assert_eq!(background("", Some("nord")), Color(0x242933ff));
+        assert_eq!(
+            background("theme = \"gruvbox\"", Some("nord")),
+            Color(0x1d2021ff)
+        );
     }
 
     #[test]
@@ -273,7 +382,8 @@ mod tests {
             "[colors]\naccent = \"blue\"",
             "[bar]\ntypo = 1",
         ] {
-            assert!(build(user, |_| None).is_err(), "{user}");
+            assert!(shell(user, |_| None).is_err(), "{user}");
         }
+        assert!(paper("typo = 1", None, |_| None).is_err());
     }
 }

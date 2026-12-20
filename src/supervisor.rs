@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::config;
+use crate::config::Stamp;
 
 /// Argument that makes the program draw the bar instead of supervising it.
 pub const UI_FLAG: &str = "--ui";
@@ -71,9 +71,10 @@ fn monitor_changes() -> mpsc::Receiver<()> {
     receiver
 }
 
-pub fn run() -> std::io::Result<()> {
+/// `stamp` changes when the settings the UI reads do.
+pub fn run(stamp: fn() -> Stamp) -> std::io::Result<()> {
     let changes = monitor_changes();
-    let mut settings = config::stamp();
+    let mut settings = stamp();
     let mut ui = start_ui()?;
     let mut started = Instant::now();
     let mut quick_failures = 0;
@@ -87,8 +88,8 @@ pub fn run() -> std::io::Result<()> {
                 true
             }
             // New settings are picked up by starting the UI afresh.
-            Err(RecvTimeoutError::Timeout) if config::stamp() != settings => {
-                settings = config::stamp();
+            Err(RecvTimeoutError::Timeout) if stamp() != settings => {
+                settings = stamp();
                 quick_failures = 0;
                 true
             }

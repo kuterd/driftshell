@@ -1,4 +1,5 @@
-# driftshell settings. Copy to ~/.config/driftshell/config.toml.
+# The bar, panels and notifications. Copy to ~/.config/driftshell/config.toml.
+# The wallpaper has its own file, wallpaper.toml.
 # Everything is optional, and saving the file applies it straight away.
 
 # "mocha", "gruvbox", "nord", or the name of a file in
@@ -18,11 +19,3 @@ theme = "mocha"
 [battery]
 # low = 30               # warn, and turn the bar's figure orange
 # critical = 15
-
-[wallpaper]
-# speed = 0.2            # how fast the noise moves while animating
-# burst_seconds = 0.8    # how long one workspace switch animates it
-# fps = 30
-# seed = 7
-# characters = "·:-=+*#@"
-# background = "#11111b"

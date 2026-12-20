@@ -1,0 +1,17 @@
+# The animated wallpaper. Copy to ~/.config/driftshell/wallpaper.toml.
+# Everything is optional, and saving the file applies it straight away.
+
+# Without this the wallpaper uses the same theme as config.toml.
+# theme = "gruvbox"
+
+# speed = 0.2            # how fast the noise moves while animating
+# burst_seconds = 0.8    # how long one workspace switch animates it
+# fps = 30
+# seed = 7
+# characters = "·:-=+*#@"
+# font = "JetBrains Mono"
+
+# Colors, instead of the theme's.
+# background = "#11111b"
+# From the faintest character to the brightest; all eight are needed.
+# colors = ["#313244", "#45475a", "#4a5578", "#56689a", "#6b86c0", "#89b4fa", "#b4befe", "#cba6f7"]
