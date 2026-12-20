@@ -9,9 +9,9 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, Context, Div, FontWeight, Size, Stateful, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
-    layer_shell::*, point, prelude::*, px, rgba,
+    App, Bounds, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Size,
+    Stateful, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    canvas, div, img, layer_shell::*, point, prelude::*, px, rgba,
 };
 use gpui_platform::application;
 
@@ -21,6 +21,7 @@ use crate::{
     status::{self, Network, Status},
     sys,
     theme::{self, BAR_HEIGHT, BAR_TOP, SCREEN_MARGIN},
+    tray::{self, Tray},
 };
 
 fn pill(color: u32) -> Div {
@@ -96,6 +97,8 @@ impl Bar {
             cx.notify();
         })
         .detach();
+
+        cx.observe_global::<Tray>(|_, cx| cx.notify()).detach();
 
         Bar {
             status: Status::default(),
@@ -182,6 +185,69 @@ impl Bar {
         self.opens(content, Panel::Network, cx)
     }
 
+    /// The icons of running apps, if there are any.
+    fn tray(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let shown: Vec<_> = cx
+            .global::<Tray>()
+            .items
+            .iter()
+            .filter(|shown| !shown.item.hidden)
+            .map(|shown| (shown.item.clone(), shown.image.clone()))
+            .collect();
+        if shown.is_empty() {
+            return None;
+        }
+        let icons = shown.into_iter().enumerate().map(|(index, (item, image))| {
+            let picture = match image {
+                Some(image) => img(image).size(px(16.)).into_any_element(),
+                // Stand in with the first letter of its name.
+                None => {
+                    let letter = item.title.chars().next().unwrap_or('?');
+                    div().child(letter.to_string()).into_any_element()
+                }
+            };
+            let (left, middle, right) = (item.clone(), item.clone(), item);
+            div()
+                .id(("tray", index))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.))
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgba(theme::surface())))
+                .on_click(cx.listener(move |_, event: &ClickEvent, window, cx| {
+                    if tray::activate(&left, cx) {
+                        Bar::tray_menu(&left, event.position().x, window, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |_, _, _, cx| tray::secondary_activate(&middle, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                        Bar::tray_menu(&right, event.position.x, window, cx);
+                    }),
+                )
+                .child(picture)
+        });
+        Some(
+            pill(theme::foreground())
+                .px(px(8.))
+                .gap(px(4.))
+                .children(icons),
+        )
+    }
+
+    /// Opens an icon's menu under where it was clicked.
+    fn tray_menu(item: &tray::Item, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let bar = f32::from(window.viewport_size().width);
+        panel::record_button(Panel::Tray, f32::from(x), bar, cx);
+        tray::open_menu(item, |cx| request(Panel::Tray, false, cx), cx);
+    }
+
     fn volume(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (percent, muted) = self.status.volume?;
         let (label, color) = if muted {
@@ -260,6 +326,7 @@ impl Render for Bar {
         let right = div()
             .flex()
             .gap(px(8.))
+            .children(self.tray(cx))
             .child(self.opens(system, Panel::System, cx))
             .child(self.network(cx))
             .children(self.volume(cx))
@@ -285,6 +352,7 @@ pub fn start() {
     application().run(|cx: &mut App| {
         panel::serve(cx);
         notify::serve(cx);
+        tray::serve(cx);
         // One bar on every display, like Waybar.
         for display in cx.displays() {
             let width = display.bounds().size.width - px(2. * SCREEN_MARGIN);

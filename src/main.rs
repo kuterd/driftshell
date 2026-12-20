@@ -1,6 +1,6 @@
 //! driftshell: the bar, its panels and notifications, running as one process.
 //! `driftshell` starts it. `driftshell launcher [--sysinfo | --power |
-//! --history | --network | --volume]` opens or closes a panel of the one that is running.
+//! --history | --network | --volume | --tray]` opens or closes a panel of the one that is running.
 
 mod bar;
 mod config;
@@ -11,6 +11,7 @@ mod status;
 mod supervisor;
 mod sys;
 mod theme;
+mod tray;
 
 use std::{env, fs::File};
 

@@ -33,7 +33,7 @@ fn data_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-fn find_icon(name: &str) -> Option<PathBuf> {
+pub fn find_icon(name: &str) -> Option<PathBuf> {
     if name.starts_with('/') {
         return Path::new(name).exists().then(|| name.into());
     }
@@ -43,10 +43,13 @@ fn find_icon(name: &str) -> Option<PathBuf> {
     for dir in data_dirs() {
         for theme in ["hicolor", "Adwaita", "breeze"] {
             for size in SIZES {
-                for ext in ["svg", "png"] {
-                    let path = dir.join(format!("icons/{theme}/{size}/apps/{name}.{ext}"));
-                    if path.exists() {
-                        return Some(path);
+                for kind in ["apps", "status", "devices"] {
+                    for ext in ["svg", "png"] {
+                        let file = format!("icons/{theme}/{size}/{kind}/{name}.{ext}");
+                        let path = dir.join(file);
+                        if path.exists() {
+                            return Some(path);
+                        }
                     }
                 }
             }

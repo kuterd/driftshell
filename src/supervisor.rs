@@ -6,7 +6,9 @@ use std::{
     fs::File,
     io::{BufRead, BufReader},
     os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     process::{Child, Command},
+    sync::OnceLock,
     sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
@@ -24,16 +26,23 @@ pub fn event_socket() -> Option<UnixStream> {
     UnixStream::connect(format!("{runtime}/hypr/{instance}/.socket2.sock")).ok()
 }
 
+/// This program's file, looked up once at start. After a rebuild replaces the
+/// file, Linux no longer gives a usable path for the running one.
+fn program() -> &'static Path {
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    PROGRAM.get_or_init(|| env::current_exe().unwrap_or_default())
+}
+
 fn name() -> String {
-    let exe = env::current_exe().unwrap_or_default();
-    exe.file_name()
+    program()
+        .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
 }
 
 fn start_ui() -> std::io::Result<Child> {
-    let mut command = Command::new(env::current_exe()?);
+    let mut command = Command::new(program());
     command
         .args(env::args_os().skip(1))
         .arg(UI_FLAG)
@@ -73,6 +82,8 @@ fn monitor_changes() -> mpsc::Receiver<()> {
 
 /// `stamp` changes when the settings the UI reads do.
 pub fn run(stamp: fn() -> Stamp) -> std::io::Result<()> {
+    // Before anything can replace the file.
+    program();
     let changes = monitor_changes();
     let mut settings = stamp();
     let mut ui = start_ui()?;

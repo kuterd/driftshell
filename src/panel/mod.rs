@@ -8,6 +8,7 @@ mod network;
 mod placement;
 mod power;
 mod system;
+mod tray;
 mod volume;
 mod widgets;
 
@@ -20,6 +21,7 @@ use gpui::{
     px, rgba,
 };
 
+pub use desktop::find_icon;
 pub use placement::record_button;
 pub use volume::{Level, glyph as volume_glyph};
 
@@ -37,16 +39,18 @@ pub enum Panel {
     History,
     Network,
     Volume,
+    Tray,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 6] = [
+    pub const ALL: [Panel; 7] = [
         Panel::Apps,
         Panel::System,
         Panel::Power,
         Panel::History,
         Panel::Network,
         Panel::Volume,
+        Panel::Tray,
     ];
 
     /// The argument to `driftshell launcher` that asks for this panel.
@@ -58,11 +62,12 @@ impl Panel {
             Panel::History => "--history",
             Panel::Network => "--network",
             Panel::Volume => "--volume",
+            Panel::Tray => "--tray",
         }
     }
 
     pub fn opens_on_hover(self) -> bool {
-        self != Panel::Power
+        !matches!(self, Panel::Power | Panel::Tray)
     }
 
     /// Whether clicking the button of an open panel closes it.
@@ -77,6 +82,7 @@ impl Panel {
 
     fn width(self) -> f32 {
         match self {
+            Panel::Tray => 240.,
             Panel::Power => 260.,
             Panel::Volume => 280.,
             Panel::Apps => 320.,
@@ -99,6 +105,7 @@ enum View {
     History,
     Network(network::Info),
     Volume(volume::Volume),
+    Tray,
 }
 
 struct PanelWindow {
@@ -188,6 +195,11 @@ impl PanelWindow {
                 .detach();
                 View::Volume(volume::Volume::new())
             }
+            Panel::Tray => {
+                cx.observe_global::<crate::tray::Menu>(|_, cx| cx.notify())
+                    .detach();
+                View::Tray
+            }
             Panel::History => {
                 cx.observe_global::<notify::Center>(|_, cx| cx.notify())
                     .detach();
@@ -205,6 +217,7 @@ impl PanelWindow {
             View::History => history::view(cx),
             View::Network(info) => network::view(info),
             View::Volume(volume) => volume.view(cx),
+            View::Tray => tray::view(cx),
         }
     }
 
