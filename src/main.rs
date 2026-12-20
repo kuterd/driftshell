@@ -1,5 +1,5 @@
 //! driftshell: the bar, app launcher and notifications, running as one process.
-//! `driftshell` starts it; `driftshell launcher [--sysinfo | --power | --history]` opens or closes the
+//! `driftshell` starts it; `driftshell launcher [--sysinfo | --power | --history | --network]` opens or closes the
 //! launcher in the one that is running.
 
 mod bar;
@@ -19,6 +19,8 @@ fn main() {
                 launcher::Panel::System
             } else if has("--power") {
                 launcher::Panel::Power
+            } else if has("--network") {
+                launcher::Panel::Network
             } else if has("--history") {
                 launcher::Panel::History
             } else {

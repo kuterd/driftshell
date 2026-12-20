@@ -88,6 +88,7 @@ enum Menu {
     Apps,
     SystemInfo,
     History,
+    Network,
 }
 
 impl Menu {
@@ -97,6 +98,7 @@ impl Menu {
                 Menu::Apps => launcher::Panel::Apps,
                 Menu::SystemInfo => launcher::Panel::System,
                 Menu::History => launcher::Panel::History,
+                Menu::Network => launcher::Panel::Network,
             },
             toggle: false,
         };
@@ -176,13 +178,26 @@ impl Bar {
             }))
     }
 
-    fn network(&self) -> Div {
+    fn network(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (glyph, label, color) = match self.status.network {
             Network::Ethernet => ("\u{f796}", "online", TEAL),
             Network::Wifi => ("\u{f1eb}", "online", TEAL),
             Network::Offline => ("\u{f127}", "offline", RED),
         };
-        pill(color).child(icon(glyph)).child(label)
+        button("network", color)
+            .on_click(cx.listener(|bar, _, _, cx| {
+                bar.pending_menu = None;
+                let request = launcher::Request {
+                    panel: launcher::Panel::Network,
+                    toggle: true,
+                };
+                launcher::show(request, cx);
+            }))
+            .on_hover(cx.listener(|bar, hovered: &bool, _, cx| {
+                bar.hover_menu(Menu::Network, *hovered, cx)
+            }))
+            .child(icon(glyph))
+            .child(label)
     }
 
     fn volume(&self) -> Option<Stateful<Div>> {
@@ -289,7 +304,7 @@ impl Render for Bar {
                     }))
                     .child(icon("\u{f2db}")),
             )
-            .child(self.network())
+            .child(self.network(cx))
             .children(self.volume())
             .children(self.battery())
             .child(

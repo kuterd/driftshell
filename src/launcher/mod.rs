@@ -1,6 +1,7 @@
 //! App launcher and system info panel, shown inside the running shell.
 
 mod apps;
+mod network;
 mod power;
 mod sysinfo;
 
@@ -37,6 +38,7 @@ enum View {
     System(sysinfo::Info),
     Power(power::Power),
     History,
+    Network(network::Connections),
 }
 
 struct Launcher {
@@ -109,6 +111,33 @@ impl Launcher {
             })
             .detach();
             View::Power(Default::default())
+        } else if panel == Panel::Network {
+            cx.spawn(async move |this, cx| {
+                let mut before: Option<(network::Counters, Instant)> = None;
+                loop {
+                    let (info, now) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let now = network::counters();
+                            let earlier = before
+                                .as_ref()
+                                .map(|(c, at)| (c, at.elapsed().as_secs_f32()));
+                            (network::read(earlier, &now), now)
+                        })
+                        .await;
+                    before = Some((now, Instant::now()));
+                    let alive = this.update(cx, |launcher, cx| {
+                        launcher.view = View::Network(info);
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                }
+            })
+            .detach();
+            View::Network(Default::default())
         } else if panel == Panel::History {
             cx.observe_global::<notify::Center>(|_, cx| cx.notify())
                 .detach();
@@ -142,6 +171,7 @@ impl Launcher {
             View::System(_) => Panel::System,
             View::Power(_) => Panel::Power,
             View::History => Panel::History,
+            View::Network(_) => Panel::Network,
         }
     }
 
@@ -378,6 +408,40 @@ impl Launcher {
     }
 }
 
+impl Launcher {
+    fn network(&self, info: &network::Connections) -> Div {
+        let note = |text: &'static str| div().text_color(rgba(MUTED)).child(text);
+        let links = info.links.iter().map(|link| {
+            div()
+                .flex()
+                .flex_col()
+                .pb(px(6.))
+                .child(
+                    div()
+                        .h(px(22.))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .child(format!("{} ({})", link.kind, link.name)),
+                )
+                .children(link.rows.iter().map(|(label, value)| {
+                    div()
+                        .flex()
+                        .min_h(px(19.))
+                        .child(note(label).w(px(76.)).flex_shrink_0())
+                        .child(div().flex_1().child(value.clone()))
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .px(px(8.))
+            .children(links)
+            .when(info.links.is_empty(), |d| d.child(note("Not connected")))
+            .when(info.virtual_machine, |d| {
+                d.child(note("Virtual machine: shares the host's connection"))
+            })
+    }
+}
+
 impl Render for Launcher {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Width, and the gap to the right edge for the panels on that side.
@@ -387,6 +451,7 @@ impl Render for Launcher {
             // Ends under the battery button, just left of the clock.
             View::Power(info) => (self.power(info), 260., Some(176.)),
             View::History => (self.history(cx), 340., Some(10.)),
+            View::Network(info) => (self.network(info), 340., Some(200.)),
         };
         let panel = div()
             .w(px(width))
@@ -457,8 +522,8 @@ fn open_window(panel: Panel, cx: &mut App) -> Task<anyhow::Result<WindowHandle<L
                 namespace: "launcher".to_string(),
                 layer: Layer::Overlay,
                 anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                // The history opens on hover, so it must not take over typing.
-                keyboard_interactivity: if panel == Panel::History {
+                // These open on hover, so they must not take over typing.
+                keyboard_interactivity: if matches!(panel, Panel::History | Panel::Network) {
                     KeyboardInteractivity::None
                 } else {
                     KeyboardInteractivity::Exclusive
@@ -477,6 +542,7 @@ pub enum Panel {
     System,
     Power,
     History,
+    Network,
 }
 
 #[derive(Clone, Copy, PartialEq)]
